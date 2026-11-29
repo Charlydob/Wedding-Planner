@@ -20,4 +20,8 @@ La primera entrega pedía recuperar `SIGNUP_CODE` desde Hetzner. El propietario 
 
 La revisión independiente comprobó los límites de la transacción, la separación de invitaciones de boda y la compatibilidad con hashes anteriores. Se corrigió el aviso al reutilizar el enlace. Las pruebas de servidor cubren rutas con barra final, activación anónima rechazada, caducidad, renovación, confirmación, carreras, reutilización, cierre y nuevo inicio de sesión, aislamiento y copia.
 
+En Chromium con emulación móvil de 375 px se verificaron la navegación por /login/ y /setup/, el fragmento de invitación, la alternativa manual, el alta, el rechazo al reutilizar el enlace, el cierre y el siguiente inicio de sesión. La cuenta de prueba se creó en una base aislada.
+
+Se desplegó `af819261cf58a86eea7fd3bdd6bba6831fed53bf` en Hetzner el 29/11/2026. El descargador de la GitHub App confirmó el SHA. Las dos pruebas pasaron en staging sin credenciales de producción. La migración se ejecutó dos veces sobre una copia consistente con comprobación de integridad y referencias. Se conservaron la imagen anterior, el checkout anterior y una copia previa. En producción se verificaron el esquema 1, la salud del contenedor, HTTPS, la redirección móvil, la respuesta 401 de la API privada y el rechazo de un token simulado. Se emitió una invitación inicial privada. El temporizador de copias sigue activo.
+
 La creación efectiva de la cuenta del propietario queda para el destinatario del enlace. La recuperación autónoma tras activar la cuenta y la copia fuera del servidor quedan pendientes. La emisión por un operador puede renovar el enlace antes de la activación. El alcance de la corrección es Wedding Planner. El impacto en otros proyectos debe evaluarse en sus propios registros.
