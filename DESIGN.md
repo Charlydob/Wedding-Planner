@@ -1,0 +1,3 @@
+# Diseño
+
+Cuaderno de planificación privado en español. Fondo marfil, tinta verde bosque y acentos terracota para avisos. Titulares serif, controles sans y números tabulares en importes. Navegación lateral en escritorio y menú flexible en móvil. Tablas de comparación desplazables dentro de su panel. Indicadores de progreso con etiquetas numéricas, foco visible y estados textuales. Sin animaciones ni recursos externos.
