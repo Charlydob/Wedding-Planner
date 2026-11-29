@@ -1,0 +1,23 @@
+# Registro de adopción de LaBiblia
+
+Fecha 2026-11-29. Revisión de referencia `36dcbee95c82944d6905c545288152bfe05b9da7`. Leídos AGENTS, operación, calidad, retroactividad, estado, hoja de ruta, acceso inicial, catálogo, avisos, fixes y skills de acceso, SQLite y despliegue. El inventario de avisos de esta revisión no contiene retiradas registradas.
+
+| Recurso | Versión | Aplicación |
+| --- | --- | --- |
+| AUTH-ONBOARDING-001 | 1.1 | `server.mjs`, `initial-access.mjs`, `public/app.js`, `test/app.test.mjs`. Alta inicial móvil por HTTPS, contraseña propia y confirmación, invitación de 24 horas, huella SHA-256 y consumo en la transacción que crea cuenta y sesión. Alternativa de código manual, normalización de rutas y redirección desde login. |
+| FIX-DEPLOY-001 | 1.0.0 | Revisión completa por SHA a través de la GitHub App de solo lectura. |
+| SKILL-DEPLOY-HETZNER-001 | 1.0.0 | Descarga aislada, verificación, copia previa y reversión limitada al servicio de bodas. |
+| base-datos-hetzner | Sin número publicado. Huella Git `5fbb0809ae48a4edb379c7456f8918a3776c3abc` | Aplicación parcial al almacenamiento existente. SQLite 3.54.1 en producción, volumen privado, usuario no privilegiado, WAL y migración transaccional a esquema 1. |
+| Operación, calidad y retroactividad | Revisión de referencia indicada arriba | Registro de incidencia y pruebas proporcionales. Revisión independiente estática y pruebas negativas del flujo. |
+
+El conector GitHub autorizado fue suficiente para consultar la biblioteca. El formulario usa el diseño propio de Wedding Planner. El catálogo registraba DESIGN-FORM-001 v0.1.0 como experimental. FIX-UI-001 v1.0.0 se revisó y no se reprodujo el síntoma de cursor. Se conserva la selección de texto y el zoom.
+
+## Incidencia
+
+La primera entrega pedía recuperar `SIGNUP_CODE` desde Hetzner. El propietario indicó que esto impedía el primer acceso desde móvil. La revisión de producción encontró cero cuentas y cero bodas antes de aplicar el cambio. El acceso administrativo inicial por orden de llegada sigue cerrado. La primera cuenta puede crear una boda y adquiere el rol de propietario de esa boda, de acuerdo con los permisos existentes. La habilitación inicial no otorga acceso a otras bodas.
+
+## Evidencia y pendientes
+
+La revisión independiente comprobó los límites de la transacción, la separación de invitaciones de boda y la compatibilidad con hashes anteriores. Se corrigió el aviso al reutilizar el enlace. Las pruebas de servidor cubren rutas con barra final, activación anónima rechazada, caducidad, renovación, confirmación, carreras, reutilización, cierre y nuevo inicio de sesión, aislamiento y copia.
+
+La creación efectiva de la cuenta del propietario queda para el destinatario del enlace. La recuperación autónoma tras activar la cuenta y la copia fuera del servidor quedan pendientes. La emisión por un operador puede renovar el enlace antes de la activación. El alcance de la corrección es Wedding Planner. El impacto en otros proyectos debe evaluarse en sus propios registros.

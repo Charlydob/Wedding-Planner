@@ -11,6 +11,8 @@ const date = value => value ? dateFormat.format(new Date(value+'T00:00:00Z')) : 
 const invitation = new URLSearchParams(location.hash.slice(1)).get('invitation');
 if (invitation) history.replaceState(null,'','/');
 let inviteToken = invitation;
+let setupToken = new URLSearchParams(location.hash.slice(1)).get('activate');
+if (setupToken) history.replaceState(null,'','/setup');
 let session, weddings = [], current, access, scenario, tab = 'Inicio', category = '', noticeTimer;
 const tabs = ['Inicio','Checklist','Agenda','Proveedores','Presupuesto','Invitados','Accesos'];
 const labels = {supplier:'Proveedor',task:'Tarea',guest:'Invitado',event:'Evento',payment:'Pago',scenario:'Escenario',file:'Adjunto',wedding:'Boda'};
@@ -47,15 +49,31 @@ async function load(id) {
   render();
 }
 function auth(mode='login') {
+  if (session?.setupRequired) return setup();
   const signup = mode === 'register';
   root.innerHTML = '<main id="main" class="auth panel"><p class="kicker">Planificación privada</p><h1>Cuaderno de boda</h1>'+
     (inviteToken?'<p class="demo">Tienes una invitación. Usa el correo al que fue dirigida.</p>':'')+
+    (setupToken?'<p class="demo">El acceso inicial ya está configurado. Inicia sesión con tu cuenta.</p>':'')+
     '<h2>'+(signup?'Crear cuenta':'Iniciar sesión')+'</h2><form id="auth-form" data-mode="'+mode+'">'+
     '<label>Correo<input name="email" type="email" spellcheck="false" autocomplete="email" maxlength="254" required></label>'+
     '<label>Contraseña<input name="password" type="password" autocomplete="'+(signup?'new-password':'current-password')+'" minlength="12" maxlength="128" required></label>'+
-    (signup && session?.codeRequired && !inviteToken ? '<label>Código de alta<input name="code" type="password" required></label>' : '')+
     '<p class="error" role="alert"></p><div class="actions"><button class="primary">'+(signup?'Crear cuenta':'Entrar')+'</button>'+
-    btn(signup?'Ya tengo cuenta':'Crear cuenta','auth',signup?'login':'register')+'</div></form></main>';
+    (inviteToken?btn(signup?'Ya tengo cuenta':'Crear cuenta','auth',signup?'login':'register'):'')+'</div></form></main>';
+}
+function setup() {
+  if (location.pathname !== '/setup') history.replaceState(null,'','/setup');
+  root.innerHTML = '<main id="main" class="auth panel"><p class="kicker">Planificación privada</p><h1>Activa tu cuenta</h1>'+
+    '<p>Elige el correo y la contraseña que usarás para entrar a tu cuaderno.</p>'+
+    '<form id="auth-form" data-mode="setup">'+
+    (setupToken ? '<p>Estás usando un enlace privado de un solo uso.</p>' :
+      '<label>Código de invitación<input name="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="43" maxlength="43" required></label>'+
+      '<p class="sub">Si tu enlace no incluyó el código, pégalo aquí. Si caducó, solicita un enlace nuevo.</p>')+
+    '<label>Correo<input name="email" type="email" autocomplete="email" spellcheck="false" maxlength="254" required></label>'+
+    '<label>Contraseña<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" aria-describedby="password-help" required></label>'+
+    '<p class="sub" id="password-help">Usa al menos 12 caracteres.</p>'+
+    '<label>Repite la contraseña<input name="confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>'+
+    '<p class="error" role="alert"></p><div class="actions"><button class="primary">Activar y entrar</button>'+
+    (setupToken?btn('Introducir otro código','clear-setup'):'')+'</div></form></main>';
 }
 function metrics(data) {
   const values = [['Presupuesto total',current.wedding.limit == null ? null : Math.round(current.wedding.limit*100)],['Estimado',data.estimated],['Comprometido',data.committed],['Pagado',data.paid],['Pendiente de pagar',data.pending],['Margen',data.margin]];
@@ -203,9 +221,11 @@ async function submit(form) {
   const {mode,kind,id} = form.dataset;
   const values = Object.fromEntries(new FormData(form));
   if (form.id==='auth-form') {
-    if (inviteToken) values.invite = inviteToken;
+    if (mode==='setup' && setupToken) values.token = setupToken;
+    if (mode==='register' && inviteToken) values.invite = inviteToken;
     const registered = await api('/api/'+mode,'POST',values);
     session = {...session,...registered};
+    if (mode==='setup' || setupToken) {setupToken=undefined;history.replaceState(null,'','/');}
     return load();
   }
   if (mode==='invite') {
@@ -255,6 +275,7 @@ document.addEventListener('submit', async event=>{
 });
 async function action({action,id,kind}) {
   if (action==='auth') return auth(id);
+  if (action==='clear-setup') {setupToken=undefined;return setup();}
   if (action==='tab') {
     tab=id;
     if (tab==='Accesos') access=await api(base()+'/access');

@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createHash, randomBytes } from 'node:crypto';
 import { quote,budget } from '../public/model.js';
 
 test('mínimos, IVA, alternativas excluyentes y pagos históricos',()=>{
@@ -25,8 +26,7 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   const dir=await mkdtemp(join(tmpdir(),'wedding-test-'));
   const dbPath=join(dir,'wedding.sqlite');
   const origin='https://wedding.test';
-  const code='a-code-for-testing-with-more-than-32-characters';
-  const child=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'0',HOST:'127.0.0.1',NODE_ENV:'production',APP_ORIGIN:origin,DB_PATH:dbPath,SIGNUP_CODE:code}});
+  const child=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'0',HOST:'127.0.0.1',NODE_ENV:'production',APP_ORIGIN:origin,DB_PATH:dbPath}});
   t.after(async()=>{
     if (child.exitCode===null && child.signalCode===null) {
       const exit=once(child,'exit');
@@ -54,18 +54,42 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   assert.equal(homepage.value,'');
   assert.equal((await request('/api/weddings')).status,401);
   assert.equal((await register('closed')).status,400);
-  const owner=await register('owner',{code});
+  assert.equal((await request('/api/session')).value.setupRequired,true);
+  for (const route of ['/setup','/setup/','/login','/login/']) assert.equal((await request(route)).status,200);
+  const token = () => randomBytes(32).toString('base64url');
+  const issue = value => execFileSync(process.execPath,['initial-access.mjs',createHash('sha256').update(value).digest('hex')],{env:{...process.env,DB_PATH:dbPath},stdio:'pipe'});
+  const activate = (name,value,confirmation=password) => request('/api/setup/','POST',{email:email(name),password,confirmation,token:value});
+  assert.equal((await activate('anonymous',token())).status,403);
+  const expired = token();
+  issue(expired);
+  const connection = new DatabaseSync(dbPath);
+  try { connection.exec('UPDATE initial_access SET expires=0'); }
+  finally { connection.close(); }
+  assert.equal((await activate('expired',expired)).status,403);
+  const replaced = token();
+  const valid = token();
+  issue(replaced);
+  issue(valid);
+  assert.equal((await activate('replaced',replaced)).status,403);
+  assert.equal((await activate('mismatch',valid,'wrong-password-123')).status,400);
+  const attempts=await Promise.all([activate('owner-a',valid),activate('owner-b',valid)]);
+  assert.deepEqual(attempts.map(attempt=>attempt.status).sort(),[200,403]);
+  const owner=attempts.find(attempt=>attempt.status===200);
   assert.match(owner.headers.get('set-cookie'),/^__Host-wedding=.*HttpOnly.*SameSite=Strict.*Secure/);
-  const stranger=(await register('stranger',{code})).cookie;
+  assert.equal((await activate('replay',valid)).status,403);
+  assert.throws(()=>issue(token()));
+  assert.equal((await request('/api/session')).value.setupRequired,false);
   assert.equal((await request('/api/weddings','POST',{name:'Origen no permitido'},owner.cookie,'https://external.test')).status,403);
   const w=(await request('/api/weddings','POST',{name:'Privada',limit:8000},owner.cookie)).value.id;
   const scoped='/api/w/'+w;
-  assert.equal((await request(scoped,'GET',null,stranger)).status,404);
-  assert.equal((await request('/api/weddings','GET',null,stranger)).value.length,0);
   const inviter=async(name,role)=>{
     const {value}=await request(scoped+'/access','POST',{email:email(name),role},owner.cookie);
     return new URLSearchParams(new URL(value.link).hash.slice(1)).get('invitation');
   };
+  const strangerInvite=await inviter('stranger','viewer');
+  const stranger=(await register('stranger',{invite:strangerInvite})).cookie;
+  assert.equal((await request(scoped,'GET',null,stranger)).status,404);
+  assert.equal((await request('/api/weddings','GET',null,stranger)).value.length,0);
   const invite=await inviter('reader','viewer');
   const reader=(await register('reader',{invite})).cookie;
   assert.equal((await request('/api/accept','POST',{token:invite},stranger)).status,403);
@@ -102,4 +126,7 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   } finally {restored.close();}
   await request('/api/logout','POST',{},owner.cookie);
   assert.equal((await request(scoped,'GET',null,owner.cookie)).status,401);
+  const login=await request('/api/login','POST',{email:owner.value.email,password});
+  assert.equal(login.status,200);
+  assert.equal((await request(scoped,'GET',null,login.cookie)).status,200);
 });

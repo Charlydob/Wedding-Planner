@@ -10,13 +10,15 @@ const port = Number(process.env.PORT ?? 3047);
 const origin = new URL(process.env.APP_ORIGIN ?? 'http://localhost:'+port).origin;
 const secure = origin.startsWith('https:');
 const production = process.env.NODE_ENV === 'production';
-const signup = process.env.SIGNUP_CODE;
-if (production && (!secure || !signup || signup.length < 32)) throw new Error('Configura APP_ORIGIN con HTTPS y SIGNUP_CODE con al menos 32 caracteres.');
+if (production && !secure) throw new Error('Configura APP_ORIGIN con HTTPS.');
+process.umask(0o077);
 const dbPath = process.env.DB_PATH ?? 'data/wedding.sqlite';
 mkdirSync(dirname(dbPath), {recursive:true});
 const db = new DatabaseSync(dbPath);
 db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+const schemaVersion = db.prepare('PRAGMA user_version').get().user_version;
 db.exec(`
+  BEGIN IMMEDIATE;
   CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, password TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS weddings(id TEXT PRIMARY KEY,data TEXT NOT NULL);
@@ -24,11 +26,18 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS invites(hash TEXT PRIMARY KEY,wedding TEXT REFERENCES weddings(id),email TEXT NOT NULL,role TEXT NOT NULL,expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,wedding TEXT NOT NULL REFERENCES weddings(id), kind TEXT NOT NULL,data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS records_scope ON records(wedding,kind);
+  CREATE TABLE IF NOT EXISTS initial_access(id INTEGER PRIMARY KEY CHECK(id=1), hash TEXT NOT NULL, expires INTEGER NOT NULL);
+  ${schemaVersion === 0 ? 'PRAGMA user_version=1;' : ''}
+  COMMIT;
 `);
 const hash = value => createHash('sha256').update(value).digest('hex');
 const random = () => randomBytes(32).toString('base64url');
 const derive = promisify(scrypt);
-const same = (a,b) => timingSafeEqual(Buffer.from(hash(a)),Buffer.from(hash(b)));
+const passwordSettings = {N:32768,r:8,p:3,maxmem:64*1024*1024};
+const passwordKey = (password,salt,legacy=false) =>
+  legacy ? derive(password,salt,64) : derive(password,salt,64,passwordSettings);
+const digestPassword = async (password,salt) => 's2:'+(await passwordKey(password,salt)).toString('hex');
+const noAccounts = () => !get('SELECT 1 FROM users LIMIT 1');
 const get = (sql,...args) => db.prepare(sql).get(...args);
 const all = (sql,...args) => db.prepare(sql).all(...args);
 const run = (sql,...args) => db.prepare(sql).run(...args);
@@ -85,6 +94,13 @@ function validate(kind,input) {
   if (kind === 'payment') check(data.amount > 0 && data.date && data.supplier,'Indica proveedor, fecha e importe positivo.');
   if (kind === 'file') check(data.supplier && /^[A-Za-z0-9+/]+={0,2}$/.test(data.content ?? '') && Buffer.from(data.content,'base64').length <= 2*1024*1024,'Selecciona un archivo de hasta 2 MB.');
   return data;
+}
+function setSession(res,id,previous) {
+  const token = random();
+  if (previous) run('DELETE FROM sessions WHERE hash=?',previous.hash);
+  run('DELETE FROM sessions WHERE expires<=?',Date.now());
+  run('INSERT INTO sessions VALUES(?,?,?)',hash(token),id,Date.now()+604800000);
+  res.setHeader('Set-Cookie',cookie(token,604800));
 }
 const cookie = (token,age) => (secure ? '__Host-wedding' : 'wedding')+'='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':'');
 function userOf(req) {
@@ -157,10 +173,11 @@ async function body(req) {
   return result;
 }
 async function handle(req,res) {
-  const path = new URL(req.url,origin).pathname;
+  const path = new URL(req.url,origin).pathname.replace(/\/+$/,'') || '/';
   const method = req.method;
-  if (['GET','HEAD'].includes(method) && assets[path]) {
-    const [data,mime] = assets[path];
+  const asset = ['/setup','/login'].includes(path) ? assets['/'] : assets[path];
+  if (['GET','HEAD'].includes(method) && asset) {
+    const [data,mime] = asset;
     res.writeHead(200,{'Content-Type':mime,'Content-Length':data.length});
     return res.end(method === 'HEAD' ? undefined : data);
   }
@@ -172,8 +189,8 @@ async function handle(req,res) {
   if (write && req.headers.origin !== origin) fail(403,'Origen de solicitud inválido.');
   const user = userOf(req);
   const send = data => reply(res,200,data);
-  if (path === '/api/session' && method === 'GET') return send({email:user?.email, codeRequired:!!signup});
-  if (method === 'POST' && ['/api/register','/api/login'].includes(path)) {
+  if (path === '/api/session' && method === 'GET') return send({email:user?.email, setupRequired:noAccounts()});
+  if (method === 'POST' && ['/api/register','/api/login','/api/setup'].includes(path)) {
     const client = production ? (req.headers['x-forwarded-for']?.split(',').at(-1)?.trim() || req.socket.remoteAddress) : req.socket.remoteAddress;
     throttle('ip:'+client,40,600000);
     const input = await body(req);
@@ -181,29 +198,41 @@ async function handle(req,res) {
     throttle('email:'+email,10,600000);
     const password = input.password;
     check(typeof password === 'string' && password.length >= 12 && password.length <= 128,'Usa entre 12 y 128 caracteres de contraseña.');
-    const existing = get('SELECT * FROM users WHERE email=?',email);
-    let id;
-    if (path.endsWith('/register')) {
-      const invite = inviteOf(input.invite);
-      check(!signup || (typeof input.code === 'string' && same(input.code,signup)) || invite?.email === email,'Hace falta un código de alta o una invitación válida.');
-      check(!existing,'No se pudo crear la cuenta. Si ya tienes acceso, inicia sesión.');
-      id = randomUUID();
+    if (path === '/api/setup') {
+      check(input.confirmation === password,'Las contraseñas deben coincidir.');
+      const invalid = () => fail(403,'La invitación inicial no es válida, ya se usó o ha caducado. Si aún necesitas acceso, solicita un enlace nuevo.');
+      if (!noAccounts() || typeof input.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(input.token)) invalid();
+      const fingerprint = hash(input.token);
+      if (!get('SELECT 1 FROM initial_access WHERE id=1 AND hash=? AND expires>?',fingerprint,Date.now())) invalid();
+      const id = randomUUID();
       const salt = random();
-      const key = await derive(password,salt,64);
-      if (!run('INSERT OR IGNORE INTO users VALUES(?,?,?,?)',id,email,salt,key.toString('hex')).changes) fail(409,'No se pudo crear la cuenta.');
-    } else {
-      const key = await derive(password,existing?.salt ?? 'invalid-account-salt',64);
-      if (!existing || !timingSafeEqual(key,Buffer.from(existing.password,'hex'))) fail(401,'Correo o contraseña incorrectos.');
-      id = existing.id;
+      const key = await digestPassword(password,salt);
+      tx(()=>{
+        if (!noAccounts() || !run('DELETE FROM initial_access WHERE id=1 AND hash=? AND expires>?',fingerprint,Date.now()).changes) invalid();
+        run('INSERT INTO users VALUES(?,?,?,?)',id,email,salt,key);
+        setSession(res,id,user);
+      });
+      return send({email,setupRequired:false});
     }
-    const token = random();
-    tx(()=>{
-      if (user) run('DELETE FROM sessions WHERE hash=?',user.hash);
-      run('DELETE FROM sessions WHERE expires<=?',Date.now());
-      run('INSERT INTO sessions VALUES(?,?,?)',hash(token),id,Date.now()+604800000);
-    });
-    res.setHeader('Set-Cookie',cookie(token,604800));
-    return send({email});
+    const existing = get('SELECT * FROM users WHERE email=?',email);
+    if (path === '/api/register') {
+      check(!noAccounts() && inviteOf(input.invite)?.email === email,'Hace falta una invitación válida para este correo.');
+      check(!existing,'No se pudo crear la cuenta. Si ya tienes acceso, inicia sesión.');
+      const id = randomUUID();
+      const salt = random();
+      const key = await digestPassword(password,salt);
+      tx(()=>{
+        if (inviteOf(input.invite)?.email !== email) fail(403,'La invitación ya no está disponible.');
+        if (!run('INSERT OR IGNORE INTO users VALUES(?,?,?,?)',id,email,salt,key).changes) fail(409,'No se pudo crear la cuenta.');
+        setSession(res,id,user);
+      });
+    } else {
+      const legacy = !!existing && !existing.password.startsWith('s2:');
+      const key = await passwordKey(password,existing?.salt ?? 'invalid-account-salt',legacy);
+      if (!existing || !timingSafeEqual(key,Buffer.from(legacy ? existing.password : existing.password.slice(3),'hex'))) fail(401,'Correo o contraseña incorrectos.');
+      tx(()=>setSession(res,existing.id,user));
+    }
+    return send({email,setupRequired:false});
   }
   if (!user) fail(401,'Inicia sesión.');
   if (path === '/api/logout' && method === 'POST') {

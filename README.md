@@ -11,7 +11,7 @@ npm test
 npm start
 ```
 
-Abre http://localhost:3047. Crea tu cuenta y una boda en blanco. También puedes elegir **Explorar datos de ejemplo** desde una cuenta sin bodas. Los datos de ejemplo están marcados y no tienen fecha de boda. La aplicación instalada como PWA requiere conexión para acceder a datos y editarlos.
+Abre http://localhost:3047. El primer acceso usa una invitación inicial emitida para esa base de datos. Después de activar tu cuenta puedes crear una boda en blanco. También puedes elegir **Explorar datos de ejemplo** desde una cuenta sin bodas. Los datos de ejemplo están marcados y no tienen fecha de boda. La aplicación instalada como PWA requiere conexión para acceder a datos y editarlos.
 
 ## Accesos
 
@@ -21,7 +21,7 @@ Abre http://localhost:3047. Crea tu cuenta y una boda en blanco. También puedes
 - Genera un enlace en **Accesos** y compártelo en privado. El enlace requiere una cuenta con ese correo, caduca a los siete días y es de un solo uso. Puedes anularlo o retirar un acceso concedido. No hace falta configurar correo. La aplicación no envía correos ni dispone de restablecimiento de contraseña por correo.
 - La lista de invitados y el RSVP los mantienen las personas con acceso de edición. Las personas invitadas a la celebración no necesitan cuenta.
 
-En producción, las cuentas iniciales requieren un código de alta privado. La invitación personal también permite crear una cuenta, aunque no se conozca ese código. Las sesiones caducan a los siete días y se invalidan al cerrar sesión. Hay controles de acceso por boda y rol, protección por origen en escrituras y límites a intentos de autenticación.
+La primera persona activa su cuenta desde el navegador por HTTPS mediante un enlace privado de un solo uso, válido durante 24 horas. Elige y confirma su propia contraseña. Si la app de mensajería elimina el fragmento del enlace, puede pegar el código en /setup. Si caduca, el operador autorizado puede volver a emitir una invitación mientras la cuenta inicial siga sin crear. Las demás personas se registran desde su invitación a una boda. Las sesiones caducan a los siete días y se invalidan al cerrar sesión.
 
 ## Presupuesto
 
@@ -43,10 +43,9 @@ Tras autorizar el despliegue, clona este repositorio en un directorio nuevo, por
 umask 077
 cp -n .env.example .env
 chmod 600 .env
-openssl rand -hex 32
 ```
 
-Pega el valor generado en `SIGNUP_CODE` dentro de `.env` y compártelo solo por un canal privado. Si ajustas `WEDDING_PORT`, cambia también el puerto del proxy. No publiques el archivo ni lo imprimas en registros.
+Si ajustas `WEDDING_PORT`, cambia también el puerto del proxy. No publiques el archivo ni lo imprimas en registros.
 
 ```sh
 docker compose config --quiet
@@ -67,7 +66,11 @@ sudo systemctl reload caddy
 curl -fsS https://weddingplanner.charlydob.com/healthz
 ```
 
-En el dominio HTTPS, comprueba alta, inicio de sesión, creación de boda vacía e invitación de lectura en una segunda sesión. Comprueba que esa sesión no puede editar y que una cuenta sin invitación no ve la boda. Verifica que el navegador ofrece instalar la PWA y que el proxy no cachea las rutas de la aplicación. El servicio devuelve `Cache-Control: no-store`. Si hay reglas de caché en Cloudflare, excluye este subdominio de ellas. El puerto de la app escucha únicamente en localhost del servidor.
+En el dominio HTTPS, comprueba la pantalla de activación, el acceso privado y la instalación de la PWA. Usa datos aislados para probar creación de cuenta, inicio de sesión, creación de boda e invitación de lectura en otra sesión. Comprueba que esa sesión no puede editar y que una cuenta sin invitación no ve la boda. Verifica que el navegador ofrece instalar la PWA y que el proxy no cachea las rutas de la aplicación. El servicio devuelve `Cache-Control: no-store`. Si hay reglas de caché en Cloudflare, excluye este subdominio de ellas. El puerto de la app escucha únicamente en localhost del servidor.
+
+### Activación inicial
+
+El operador autorizado genera localmente 32 bytes aleatorios en Base64URL sin relleno y calcula el SHA-256 hexadecimal de la cadena resultante. Envía solo la huella al servidor mediante `docker compose exec -T app node initial-access.mjs HUELLA_SHA256`. Entrega el enlace `https://weddingplanner.charlydob.com/setup#activate=CODIGO_PRIVADO` exclusivamente a la persona autorizada. La huella queda en SQLite y una emisión nueva invalida la anterior. Tras crear la primera cuenta, la aplicación cierra este flujo. La creación y renovación son operaciones de administración. La persona invitada usa únicamente el navegador.
 
 ### Copias y retirada
 

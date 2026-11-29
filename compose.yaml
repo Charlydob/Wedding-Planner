@@ -6,7 +6,6 @@ services:
     init: true
     environment:
       APP_ORIGIN: ${APP_ORIGIN:?Configura APP_ORIGIN}
-      SIGNUP_CODE: ${SIGNUP_CODE:?Configura SIGNUP_CODE}
     ports:
       - "127.0.0.1:${WEDDING_PORT:-3047}:3047"
     volumes:
