@@ -49,6 +49,9 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   const email=name=>name+'@example.org';
   const register=(name,values)=>request('/api/register','POST',{email:email(name),password,...values});
   assert.equal((await request('/healthz')).status,200);
+  const homepage = await request('/','HEAD');
+  assert.equal(homepage.status,200);
+  assert.equal(homepage.value,'');
   assert.equal((await request('/api/weddings')).status,401);
   assert.equal((await register('closed')).status,400);
   const owner=await register('owner',{code});

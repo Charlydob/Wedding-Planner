@@ -159,11 +159,12 @@ async function body(req) {
 async function handle(req,res) {
   const path = new URL(req.url,origin).pathname;
   const method = req.method;
-  if (method === 'GET' && assets[path]) {
+  if (['GET','HEAD'].includes(method) && assets[path]) {
     const [data,mime] = assets[path];
-    res.writeHead(200,{'Content-Type':mime}); return res.end(data);
+    res.writeHead(200,{'Content-Type':mime,'Content-Length':data.length});
+    return res.end(method === 'HEAD' ? undefined : data);
   }
-  if (method === 'GET' && path === '/healthz') {
+  if (['GET','HEAD'].includes(method) && path === '/healthz') {
     get('SELECT 1 FROM weddings LIMIT 1'); return reply(res,200,{ok:true});
   }
   if (!path.startsWith('/api/')) fail(404,'Página inexistente.');
