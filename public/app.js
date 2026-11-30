@@ -1,5 +1,6 @@
 import {categories, phases, states, committedStates, rsvp, fields, quote, budget} from './model.js';
 import {themes, defaultTheme} from './themes.js';
+import {guestGrid} from './guest-grid.js';
 import {calendarDay, daysUntil, planningSummary} from './dashboard.js';
 
 const root = document.querySelector('#root');
@@ -206,7 +207,15 @@ function budgetPage() {
 function guests() {
   const items=list('guest');
   return '<div class="toolbar"><h1>Invitados</h1>'+add('guest')+'</div><div class="grid metrics">'+rsvp.map(state=>'<div class="card"><small>'+state+'</small><strong>'+items.filter(g=>g.rsvp===state).length+'</strong></div>').join('')+'</div>'+
-    '<section class="panel">'+(items.length ? table(['Nombre','RSVP','Contacto','Notas','Acciones'],items.map(g=>[esc(g.name),esc(g.rsvp),esc(g.contact),esc(g.notes),itemActions(g)])) : empty('La lista de invitados está vacía.'))+'</section>';
+    '<section class="panel" id="guest-sheet"><div class="toolbar"><label>Buscar<input name="search" type="search"></label>'+
+      '<label>RSVP<select name="status"><option value="">Todos</option>'+options(pairs(rsvp))+'</select></label>'+
+      '<label>Orden<select name="order"><option value="">Original</option><option value="name">Nombre</option><option value="rsvp">RSVP</option></select></label>'+
+      '<button type="button" data-expand>Tabla ampliada</button></div>'+
+      (writable()?'<div class="actions"><label>Filas nuevas<input name="rows" type="number" min="1" max="500" value="1"></label><button type="button" data-rows>Añadir filas</button>'+
+      '<button type="button" data-clear-empty>Quitar vacías</button><button type="button" data-remove-selected>Eliminar seleccionadas</button>'+
+      '<label>Importar CSV<input name="csv" type="file" accept=".csv,.tsv,text/csv,text/plain"></label><button type="button" data-retry>Reintentar guardado</button>'+
+      '<details><summary>Configurar columnas</summary><div class="column-editor"></div><button type="button" data-add-column>Añadir columna</button> <button type="button" data-save-columns>Guardar columnas</button></details></div>':'')+
+      '<button type="button" data-export>Exportar CSV</button><div class="guest-rows table" tabindex="0" aria-label="Tabla de invitados"></div></section>';
 }
 function agenda() {
   const items=list('event').sort((a,b)=>a.date.localeCompare(b.date));
@@ -262,6 +271,7 @@ function render() {
     '<main id="main" tabindex="-1">'+invite+(current?.wedding.demo?'<p class="demo">Boda de ejemplo · todos los datos son ficticios</p>':'')+
     renderSubnav(parent)+(current || tab==='Ajustes' ? pages[tab]() :
       '<section class="hero"><div class="cover-copy"><h1>Empieza tu cuaderno</h1><p>Organiza la boda desde un espacio que puedes compartir con tu pareja.</p><div class="actions">'+btn('Crear boda','new','','wedding',true)+btn('Explorar datos de ejemplo','demo')+'</div></div></section>')+'</main></div>';
+  if(current&&tab==='Invitados') guestGrid({current,esc,api,base:base(),flash,writable:writable()});
 }
 const numeric = ['limit','headcount','fixed','per','minimum','extras','vat','deposit','contract','capacity','amount'];
 function formField(kind,key,label,value) {

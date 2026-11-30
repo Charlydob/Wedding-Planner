@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { categories, phases, states, committedStates, rsvp, fields, quote } from './public/model.js';
 import { defaultTheme, themes } from './public/themes.js';
+import { guestConfig, guestPatch } from './guest-service.mjs';
 
 const port = Number(process.env.PORT ?? 3047);
 const origin = new URL(process.env.APP_ORIGIN ?? 'http://localhost:'+port).origin;
@@ -31,6 +32,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,wedding TEXT NOT NULL REFERENCES weddings(id), kind TEXT NOT NULL,data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS records_scope ON records(wedding,kind);
   CREATE TABLE IF NOT EXISTS initial_access(id INTEGER PRIMARY KEY CHECK(id=1), hash TEXT NOT NULL, expires INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS wedding_settings(wedding TEXT REFERENCES weddings(id), key TEXT, data TEXT NOT NULL, PRIMARY KEY(wedding,key));
   CREATE TABLE IF NOT EXISTS preferences(user TEXT PRIMARY KEY REFERENCES users(id), theme TEXT NOT NULL DEFAULT 'journey', plan TEXT NOT NULL DEFAULT 'free');
   CREATE TABLE IF NOT EXISTS activity(
     id INTEGER PRIMARY KEY, wedding TEXT NOT NULL REFERENCES weddings(id), kind TEXT NOT NULL,
@@ -64,7 +66,7 @@ db.exec(`
         SELECT id FROM activity WHERE wedding=new.wedding ORDER BY id DESC LIMIT 1 OFFSET 100
       );
     END;
-  ${schemaVersion < 2 ? 'PRAGMA user_version=2;' : ''}
+  ${schemaVersion < 3 ? 'PRAGMA user_version=3;' : ''}
   COMMIT;
 `);
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -173,6 +175,8 @@ function clearAlternatives(w,id) {
     run('UPDATE records SET data=? WHERE id=? AND wedding=?',JSON.stringify(scenario),entry.id,w);
   }
 }
+const setting = (w,key,fallback) => JSON.parse(get('SELECT data FROM wedding_settings WHERE wedding=? AND key=?',w,key)?.data ?? JSON.stringify(fallback));
+const saveSetting = (w,key,data) => run('INSERT INTO wedding_settings VALUES(?,?,?) ON CONFLICT(wedding,key) DO UPDATE SET data=excluded.data',w,key,JSON.stringify(data));
 function accountPreferences(user) {
   const stored = get('SELECT theme,plan FROM preferences WHERE user=?',user);
   const plan = stored?.plan === 'pro' ? 'pro' : 'free';
@@ -214,6 +218,7 @@ function previewWedding(res) {
 const staticFiles = {
   '/':['index.html','text/html; charset=utf-8'], '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'], '/model.js':['model.js','text/javascript; charset=utf-8'],
+  '/guest-data.js':['guest-data.js','text/javascript; charset=utf-8'], '/guest-grid.js':['guest-grid.js','text/javascript; charset=utf-8'],
   '/themes.js':['themes.js','text/javascript; charset=utf-8'], '/dashboard.js':['dashboard.js','text/javascript; charset=utf-8'],
   '/editorial.webp':['editorial.webp','image/webp'], '/botanical.webp':['botanical.webp','image/webp'],
   '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/sw.js':['sw.js','text/javascript'],
@@ -361,6 +366,7 @@ async function handle(req,res) {
   if (write && member.role === 'viewer') fail(403,'Tienes acceso de lectura.');
   if (!kind && method === 'GET') {
     return send({wedding:unpack(get('SELECT * FROM weddings WHERE id=?',w)), role:member.role,
+      guestColumns:setting(w,'guests',[]),
       records:records(w).map(row=>({...unpack(row),kind:row.kind})),
       activity:all('SELECT kind,operation,name,response,created FROM activity WHERE wedding=? ORDER BY id DESC LIMIT 12',w)});
   }
@@ -369,6 +375,30 @@ async function handle(req,res) {
     if (get("SELECT json_extract(data,'$.demo') AS demo FROM weddings WHERE id=?",w).demo) data.demo = true;
     run('UPDATE weddings SET data=? WHERE id=?',JSON.stringify(data),w);
     return send({ok:true});
+  }
+  if (kind === 'guest-columns' && method === 'PUT') {
+    const columns=guestConfig(await scopedBody(),check);
+    saveSetting(w,'guests',columns);
+    return send(columns);
+  }
+  if (kind === 'guest-batch' && method === 'POST') {
+    const {rows=[],remove=[]}=await scopedBody();
+    check(Array.isArray(rows)&&Array.isArray(remove)&&rows.length+remove.length<=500,'El límite por operación es de 500 filas.');
+    const config=setting(w,'guests',[]);
+    return send(tx(()=>{
+      for (const id of remove) {
+        check(typeof id==='string'&&record(w,id,'guest'),'La fila ya no está disponible.');
+        run("DELETE FROM records WHERE wedding=? AND id=? AND kind='guest'",w,id);
+      }
+      return rows.map(row=>{
+        const previous=row?.id&&typeof row.id==='string'&&record(w,row.id,'guest');
+        check(row&&!Array.isArray(row)&&typeof row==='object'&&(!row.id||previous),'La fila ya no está disponible.');
+        const data=guestPatch(row.values,previous?unpack(previous):{},config,check);
+        const id=previous?.id??add(w,'guest',data);
+        if(previous) run('UPDATE records SET data=? WHERE wedding=? AND id=?',JSON.stringify(data),w,id);
+        return {...data,id,kind:'guest'};
+      });
+    }));
   }
   if (kind === 'access') {
     if (member.role !== 'owner') fail(403,'Solo el propietario gestiona accesos.');
@@ -416,8 +446,9 @@ async function handle(req,res) {
     return send({ok:true});
   }
   if ((method === 'POST' && !id) || (method === 'PUT' && id)) {
-    const data = validate(kind,await scopedBody());
+    const input = await scopedBody();
     return send(tx(()=>{
+      const data = kind==='guest' ? guestPatch(input,id&&record(w,id,kind)?unpack(record(w,id,kind)):{},setting(w,'guests',[]),check) : validate(kind,input);
       const previous = id && record(w,id,kind);
       if (id && !previous) fail(404,'Registro inexistente.');
       if (data.supplier) check(record(w,data.supplier,'supplier'),'El proveedor debe pertenecer a esta boda.');

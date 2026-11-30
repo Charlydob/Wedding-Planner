@@ -3,5 +3,6 @@
 !server.mjs
 !backup.mjs
 !initial-access.mjs
+!guest-service.mjs
 !public/
 !public/**

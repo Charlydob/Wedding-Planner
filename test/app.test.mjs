@@ -113,6 +113,12 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   assert.equal((await request('/api/session','GET',null,reader)).value.theme,'journey');
   const guest=(await request(scoped+'/guest','POST',{name:'Una invitada',rsvp:'Pendiente'},owner.cookie)).value.id;
   await request(scoped+'/guest/'+guest,'PUT',{name:'Una invitada',rsvp:'Confirmado'},owner.cookie);
+  const addRows=await request(scoped+'/guest-batch','POST',{rows:[{values:{name:'Fila CSV',group:'Familia',companions:2}}]},owner.cookie);
+  assert.equal(addRows.value[0].companions,2);
+  assert.equal((await request(scoped+'/guest-batch','POST',{remove:[addRows.value[0].id]},reader)).status,403);
+  assert.equal((await request(scoped+'/guest-batch','POST',{remove:[addRows.value[0].id]},owner.cookie)).status,200);
+  await request(scoped+'/guest/'+guest,'PUT',{name:'Una invitada',rsvp:'Pendiente'},owner.cookie);
+  await request(scoped+'/guest/'+guest,'PUT',{name:'Una invitada',rsvp:'Confirmado'},owner.cookie);
   const activity=(await request(scoped,'GET',null,reader)).value.activity;
   assert.equal(activity[0].response,'Confirmado');
   assert.equal((await request(scoped,'GET',null,stranger)).status,404);
@@ -141,7 +147,7 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   execFileSync(process.execPath,['backup.mjs',snapshot],{env:{...process.env,DB_PATH:dbPath}});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
   try {
-    assert.equal(restored.prepare('PRAGMA user_version').get().user_version,2);
+    assert.equal(restored.prepare('PRAGMA user_version').get().user_version,3);
     assert.equal(restored.prepare('SELECT count(*) AS n FROM weddings').get().n,2);
     assert.equal(restored.prepare("SELECT count(*) AS n FROM records WHERE kind='file'").get().n,1);
   } finally {restored.close();}
