@@ -1,11 +1,13 @@
 import { fileURLToPath } from 'node:url';
 
+const port=process.env.WEDDING_PREVIEW_PORT??'3061';
+if(!/^\d{4,5}$/.test(port)||Number(port)>65535) throw new Error('Puerto de preview inválido.');
 Object.assign(process.env,{
   NODE_ENV:'development',
   HOST:'127.0.0.1',
-  PORT:'3058',
-  APP_ORIGIN:'http://127.0.0.1:3058',
-  DB_PATH:fileURLToPath(new URL('./data/v2-preview.sqlite',import.meta.url)),
+  PORT:port,
+  APP_ORIGIN:'http://127.0.0.1:'+port,
+  DB_PATH:fileURLToPath(new URL('./data/mvp-preview.sqlite',import.meta.url)),
   WEDDING_PREVIEW:'1'
 });
 await import('./server.mjs');

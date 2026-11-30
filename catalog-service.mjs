@@ -30,7 +30,7 @@ export function median(values){
 export function communityFlags(data,{recent=[],submissionCount=0,reference=null}={}){
   const text=[data.name,data.location,data.text].filter(Boolean).join(' ');
   const flags=[];
-  if (/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:\+?\d[\s().-]*){9,}\b|#(?:activate|invitation)=|\/rsvp#/i.test(text+' '+(data.source??''))) flags.push('Posibles datos privados');
+  if (/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:\+?\d[\s().-]*){9,}\b|#(?:activate|invitation)=|\/rsvp\/*(?:#|%23)/i.test(text+' '+(data.source??''))) flags.push('Posibles datos privados');
   if (/(.)\1{10}|(?:https?:\/\/[^\s]+[\s\S]*?){3}/i.test(text)||submissionCount>=6) flags.push('Posible spam o frecuencia alta');
   if (recent.some(item=>JSON.stringify(item)===JSON.stringify(data))) flags.push('Posible duplicado');
   if (reference>0&&data.perPerson&&(data.perPerson<reference/4||data.perPerson>reference*4)) flags.push('Precio fuera del rango orientativo');

@@ -13,9 +13,9 @@ npm start
 
 Abre http://localhost:3047. El primer acceso usa una invitación inicial emitida para esa base de datos. Después de activar tu cuenta puedes crear una boda en blanco. También puedes elegir **Explorar datos de ejemplo** desde una cuenta sin bodas. Los datos de ejemplo están marcados y no tienen fecha de boda. La aplicación instalada como PWA requiere conexión para acceder a datos y editarlos.
 
-## Vista de prueba V2
+## Vista de prueba del MVP V2
 
-En la rama V2, ejecuta `npm run preview` y abre [la vista local](http://127.0.0.1:3058/). Pulsa **Abrir boda de ejemplo** para probar Inicio y los cinco temas con una sesión ficticia. La vista usa su propia base en `data/v2-preview.sqlite` y solo escucha en este ordenador. Para el plan de la V2 y las comprobaciones de esta etapa, consulta el [registro de la jornada](docs/jornada-v2-00-01.md).
+En la rama V2, ejecuta `npm run preview` y abre [la vista local](http://127.0.0.1:3061/). Pulsa **Abrir boda de ejemplo** para probar Inicio y los cinco temas con una sesión ficticia. La vista usa su propia base en `data/mvp-preview.sqlite` y solo escucha en este ordenador. Para el plan de la V2 y las comprobaciones de esta etapa, consulta el [registro del MVP](docs/jornada-v2-mvp.md).
 
 ## Accesos
 
@@ -30,10 +30,18 @@ La primera persona activa su cuenta desde el navegador por HTTPS mediante un enl
 ## Presupuesto
 
 - Una oferta se calcula aplicando el mínimo de facturación al fijo más el precio por invitado, sumando los extras y aplicando el IVA. Si falta el IVA, el cálculo usa 0 %. Introduce el precio final acordado con IVA para marcar una oferta como reservada, contratada o pagada.
-- Cada escenario elige como máximo una alternativa por categoría. Un proveedor comprometido reemplaza la alternativa de su categoría en todos los escenarios. Se admite un compromiso por categoría, incluida **Otros**.
+- Cada escenario elige una alternativa por servicio. Un compromiso sustituye a la alternativa de ese servicio en los escenarios. Registra servicios distintos dentro de una categoría para contratar proveedores complementarios. Los paquetes eliminan del estimado las alternativas de servicios explícitamente incluidos. Los pagos y contratos ya registrados conservan sus importes.
 - El estimado incluye compromisos y ofertas seleccionadas. **Pendiente de pagar** aplica pagos a sus respectivos compromisos. **Margen** descuenta todo lo pagado más los saldos proyectados, incluidos los pagos históricos de alternativas que ya no están activas. Registra los anticipos efectuados en **Pagos**.
 - Si faltan precios, el estimado es parcial. El comparador también muestra capacidad y disponibilidad. Los caterings que admite cada pazo se anotan en la ficha del pazo y el escenario avisa si hay que comprobar el catering externo o el aforo.
 - Los adjuntos son privados y se descargan con sesión. Se admiten hasta 50 archivos de 2 MB por boda. Usa enlaces en las notas para documentos de mayor tamaño.
+
+## Invitaciones, planos y catálogo
+
+Activa la columna Menú desde **Invitados → Configurar columnas**. Los cambios conservan las respuestas anteriores. Publica una invitación individual desde **Invitados → Crear invitación**. El enlace es privado y revocable. Volver a publicarlo sustituye al anterior. Los invitados responden sin cuenta. Las fotos, el vídeo y la música se cargan bajo demanda desde su URL HTTPS.
+
+En **Organización → Plano y mesas** puedes dibujar una sala, importar una referencia, asignar invitados y descargar el plano y el CSV privado para catering. Compartir un plano en el catálogo publica la geometría con nombres genéricos, sin imagen de referencia, asignaciones ni datos personales.
+
+El catálogo público se consulta en /catalogo. El acceso de moderación en producción requiere una lista de UUID de cuenta explícitos en `CATALOG_MODERATORS`. Las aportaciones permanecen pendientes hasta que se revisan. Las señales automáticas guían la revisión. Las medianas excluyen precios públicos y usan un presupuesto publicado por cuenta; aparecen a partir de tres cuentas. El plan Pro es una autorización almacenada por cuenta. No hay pagos, compra autoservicio ni concesión de Pro desde el cliente.
 
 ## Despliegue en Hetzner
 

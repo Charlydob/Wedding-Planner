@@ -14,7 +14,7 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
   function draw(){
     const currentProvider=find();
     const existing=current.records.find(item=>item.kind==='supplier'&&item.catalogId===active);
-    root.innerHTML='<div class="toolbar"><label>Buscar proveedor<input type="search" id="catalog-search"></label>'+
+    root.innerHTML='<p><a href="/catalogo" target="_blank" rel="noopener">Ver catálogo público</a></p><div class="toolbar"><label>Buscar proveedor<input type="search" id="catalog-search"></label>'+
       '<label>Categoría<select id="catalog-category"><option value="">Todas</option>'+categories().map(cat=>'<option>'+esc(cat)+'</option>').join('')+'</select></label>'+
       '<label>Proveedor<select id="catalog-choice"><option value="">Selecciona</option>'+names()+'</select></label></div>'+
       '<div id="catalog-results"></div>'+
@@ -134,4 +134,29 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
   });
   if(prefill?.catalogId) active=prefill.catalogId;
   await refresh();
+}
+
+export async function publicCatalog(root,api,esc){
+  const providers=await api('/api/catalog');
+  root.innerHTML='<main class="rsvp-page" id="main"><p><a href="/">Cuaderno de boda</a></p><h1>Catálogo de proveedores</h1><p class="sub">Fichas públicas y aportaciones de la comunidad.</p>'+
+    '<label>Proveedor<select><option value="">Selecciona un proveedor</option>'+providers.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.name)+' · '+esc(item.location)+'</option>').join('')+
+    '</select></label><div id="catalog-public-detail" aria-live="polite"></div></main>';
+  const target=root.querySelector('#catalog-public-detail');
+  const select=root.querySelector('select');
+  select.addEventListener('change',async()=>{
+    const provider=providers.find(item=>item.id===select.value);
+    target.textContent='';
+    if(!provider) return;
+    try{
+      const [posts,stats]=await Promise.all([api('/api/catalog/'+provider.id+'/posts'),api('/api/catalog/'+provider.id+'/stats')]);
+      if(select.value!==provider.id) return;
+      target.innerHTML='<section class="panel"><h2>'+esc(provider.name)+'</h2><p>'+esc(provider.location)+' · '+esc(provider.confidence)+'</p>'+
+        (provider.source?'<p><a href="'+esc(provider.source)+'" rel="noopener noreferrer" target="_blank">Fuente pública</a></p>':'')+
+        (stats.median!=null?'<p>Mediana '+money.format(stats.median)+' por persona · '+stats.count+' cuentas · Sin verificación documental.</p>':'')+
+        (posts.length?posts.map(post=>'<article class="card"><h3>'+esc(labels[post.type])+'</h3><p>'+esc(post.confidence)+'</p>'+
+          (post.total!=null?'<p>'+money.format(post.total)+(post.unit==='person'?' por persona':' total')+' · '+esc(post.date)+'</p>':'')+
+          '<p class="preserve-lines">'+esc(post.text)+'</p>'+
+          (post.source?'<a href="'+esc(post.source)+'" rel="noopener noreferrer" target="_blank">Consultar fuente</a>':'')+'</article>').join(''):'<p>Sin aportaciones publicadas.</p>')+'</section>';
+    }catch(error){if(select.value===provider.id) target.textContent=error.message;}
+  });
 }

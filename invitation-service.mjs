@@ -46,7 +46,7 @@ export function responseFor(input,settings,guest,config,check) {
   const values=input.values??{};
   check(values&&typeof values==='object'&&!Array.isArray(values)&&Object.keys(values).every(id=>settings.fields.includes(id)),'Campos de respuesta inválidos.');
   if(accepting) for(const id of settings.required) check(values[id]!=null&&values[id]!==''&&(!Array.isArray(values[id])||values[id].length),'Completa los campos obligatorios.');
-  const draft=input.companions??[];
+  const draft=accepting?(input.companions??[]):[];
   check(Array.isArray(draft)&&draft.length<=settings.max,'Superas el máximo de acompañantes.');
   const menus=guestColumns(config).find(col=>col.id==='menu').options??[];
   const party=accepting?draft.map((entry,index)=>{

@@ -172,9 +172,10 @@ function setSession(res,id,previous) {
   run('INSERT INTO sessions VALUES(?,?,?)',hash(token),id,Date.now()+604800000);
   res.setHeader('Set-Cookie',cookie(token,604800));
 }
-const cookie = (token,age) => (secure ? '__Host-wedding' : 'wedding')+'='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':'');
+const cookieName = secure ? '__Host-wedding' : preview ? 'wedding-preview' : 'wedding';
+const cookie = (token,age) => cookieName+'='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':'');
 function userOf(req) {
-  const name = secure ? '__Host-wedding' : 'wedding';
+  const name = cookieName;
   const token = (req.headers.cookie ?? '').split(/;\s*/).find(entry => entry.startsWith(name+'='))?.slice(name.length+1);
   if (token?.length === 43) return get('SELECT users.id, email, sessions.hash FROM sessions JOIN users ON users.id=sessions.user WHERE hash=? AND expires>?',hash(token),Date.now());
 }
@@ -282,7 +283,7 @@ async function body(req) {
 async function handle(req,res) {
   const path = new URL(req.url,origin).pathname.replace(/\/+$/,'') || '/';
   const method = req.method;
-  const asset = ['/setup','/login','/rsvp'].includes(path) ? assets['/'] : assets[path];
+  const asset = ['/setup','/login','/rsvp','/catalogo'].includes(path) ? assets['/'] : assets[path];
   if (['GET','HEAD'].includes(method) && asset) {
     const [data,mime] = asset;
     res.writeHead(200,{'Content-Type':mime,'Content-Length':data.length});
@@ -529,9 +530,12 @@ async function handle(req,res) {
   }
   if(kind==='guest-invitations'){
     if(method==='GET') return send(all('SELECT guest,data,responded FROM guest_invites WHERE wedding=?',w).map(item=>({...item,data:JSON.parse(item.data)})));
+    if(member.role!=='owner') fail(403,'Solo el propietario publica o revoca enlaces de invitados.');
     check(typeof id==='string'&&record(w,id,'guest'),'Invitado inexistente.');
     if(method==='POST'){
-      const config=invitationSettings(await scopedBody(),setting(w,'guests',[]),accountPreferences(user.id).features.premiumInvitations,check);
+      const input=await scopedBody();
+      if(!record(w,id,'guest')) fail(404,'Invitado inexistente.');
+      const config=invitationSettings(input,setting(w,'guests',[]),accountPreferences(user.id).features.premiumInvitations,check);
       const token=random();
       run('INSERT INTO guest_invites(wedding,guest,hash,data) VALUES(?,?,?,?) ON CONFLICT(guest) DO UPDATE SET hash=excluded.hash,data=excluded.data',w,id,hash(token),JSON.stringify(config));
       return send({link:origin+'/rsvp#'+token});
@@ -631,9 +635,12 @@ async function handle(req,res) {
         }
       }
       if (kind === 'supplier') {
-        if(data.catalogId) check(get('SELECT 1 FROM catalog_entries WHERE id=?',data.catalogId),'Proveedor comunitario desconocido.');
+        if(data.catalogId&&(!previous||unpack(previous).catalogId!==data.catalogId))
+          check(get("SELECT 1 FROM catalog_entries WHERE id=? AND status='published'",data.catalogId),'Proveedor comunitario desconocido.');
         if (id && (supplierState(data) === 'Descartado' || serviceKey(unpack(previous)) !== serviceKey(data))) clearAlternatives(w,id);
         const list = all("SELECT id,data FROM records WHERE wedding=? AND kind='supplier'",w).map(unpack);
+        if(data.catalogId&&list.some(item=>item.id!==id&&item.catalogId===data.catalogId&&serviceKey(item)===serviceKey(data)))
+          fail(409,'Este proveedor ya está en tus opciones para ese servicio.');
         if (committedStates.includes(supplierState(data))) check(!list.some(s=>s.id!==id && serviceKey(s)===serviceKey(data) && committedStates.includes(supplierState(s))),'Ya existe un compromiso para este servicio. Usa otro nombre de servicio si son complementarios.');
       }
       if (kind === 'file' && !id) check(get("SELECT COUNT(*) AS n FROM records WHERE wedding=? AND kind='file'",w).n < 50,'La boda admite hasta 50 adjuntos.');
@@ -648,7 +655,7 @@ const server = http.createServer((req,res)=>{
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('X-Content-Type-Options','nosniff');
-  const publicCard=/^\/rsvp\/?(?:\?|$)/.test(req.url);
+  const publicCard=/^\/rsvp\/*(?:\?|$)/.test(req.url);
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"+(publicCard?"; img-src 'self' https:; media-src https:":"; img-src 'self' data:"));
   handle(req,res).catch(error=>{
     if (res.headersSent) return res.destroy();

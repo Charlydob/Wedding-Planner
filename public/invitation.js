@@ -5,10 +5,10 @@ const options=(values,current,prompt='Selecciona')=>'<option value="">'+esc(prom
 function card(settings,wedding){
   return '<article class="hero cover-copy invitation-card" data-template="'+esc(settings.template)+'"><p class="kicker">'+esc(wedding.date??'')+'</p>'+
     '<h1>'+esc(settings.title||wedding.name)+'</h1><p>'+esc(wedding.place??'')+'</p><p class="preserve-lines">'+esc(settings.message)+'</p>'+
-    (settings.photo?'<img alt="" src="'+esc(settings.photo)+'" referrerpolicy="no-referrer">':'')+
+    (settings.photo?'<div class="invitation-media"><button type="button" data-invite-media="photo" data-url="'+esc(settings.photo)+'">Cargar foto externa</button></div>':'')+
     (settings.schedule?'<h2>Horarios</h2><p class="preserve-lines">'+esc(settings.schedule)+'</p>':'')+
-    (settings.video?'<video controls preload="none" src="'+esc(settings.video)+'"></video>':'')+
-    (settings.music?'<audio controls preload="none" src="'+esc(settings.music)+'"></audio>':'')+'</article>';
+    (settings.video?'<div class="invitation-media"><button type="button" data-invite-media="video" data-url="'+esc(settings.video)+'">Cargar vídeo externo</button></div>':'')+
+    (settings.music?'<div class="invitation-media"><button type="button" data-invite-media="audio" data-url="'+esc(settings.music)+'">Cargar música externa</button></div>':'')+'</article>';
 }
 function input(col,value,required){
   const attr=' name="value:'+col.id+'"'+(required?' data-required':'');
@@ -22,7 +22,7 @@ function input(col,value,required){
   return '<input'+attr+' type="'+({date:'date',number:'number'}[col.type]??'text')+'" value="'+esc(value)+'">';
 }
 
-export function bindInvitations({current,base,api,flash,writable,pro,load}){
+export function bindInvitations({current,base,api,flash,writable,canPublish,pro,load}){
   const root=document.querySelector('#invitation-editor');
   if(!root) return;
   let published=[];
@@ -50,7 +50,7 @@ export function bindInvitations({current,base,api,flash,writable,pro,load}){
       '<p>'+([...menuTotals].map(([menu,count])=>esc(menu)+': '+count).join(' · ')||'Sin menús confirmados.')+'</p>'+
       '<p class="sub">Configura las opciones de catering en la columna Menú de la tabla de invitados.</p></section>'+
       '<label>Invitado<select id="invitation-guest">'+options(people.map(person=>person.id),selection,'Elige un invitado').replace(/<option( selected)?>([a-f0-9-]+)<\/option>/g,(_,selected,id)=>'<option value="'+id+'"'+(selected??'')+'>'+esc(people.find(person=>person.id===id)?.name)+'</option>')+'</select></label>'+
-      (!selection?'':!writable?'<p>'+(existing?'Invitación publicada.':'Sin invitación publicada.')+'</p>':
+      (!selection?'':!canPublish?'<p>'+(existing?'Invitación publicada.':'Sin invitación publicada.')+' Solo el propietario puede publicar o revocar enlaces.</p>':
       '<form class="panel" id="invitation-form"><h2>'+ (existing?'Editar invitación':'Crear invitación')+'</h2><div class="form-grid">'+
       [['title','Título','text'],['message','Texto','textarea'],['schedule','Horarios','textarea'],['photo','Foto HTTPS','url'],['music','Música HTTPS','url'],...(pro?[['video','Vídeo HTTPS','url']]:[])].map(([key,label,type])=>'<label>'+label+
         (type==='textarea'?'<textarea name="'+key+'">'+esc(settings[key])+'</textarea>':'<input name="'+key+'" type="'+type+'" value="'+esc(settings[key])+'">')+'</label>').join('')+
@@ -107,7 +107,7 @@ export function bindInvitations({current,base,api,flash,writable,pro,load}){
 }
 
 export async function publicRsvp(root,api){
-  let token=decodeURIComponent(location.hash.slice(1));
+  let token=location.hash.slice(1);
   if(token) history.replaceState(null,'','/rsvp');
   const open=async()=>{
     const model=await api('/api/rsvp/view','POST',{token});
@@ -122,13 +122,23 @@ export async function publicRsvp(root,api){
         columns.map(col=>'<label>'+esc(col.label)+(settings.required.includes(col.id)?' (obligatorio)':'')+input(col,values[col.id],settings.required.includes(col.id))+'</label>').join('')+
         (settings.max?'<label>Acompañantes<input type="number" min="0" max="'+settings.max+'" name="count" value="'+companions.length+'"></label><div class="companion-forms"></div>':'')+
         '</div><p class="error" role="alert"></p><button class="primary">Enviar respuesta</button></form>')+'</main>';
+    root.querySelectorAll('[data-invite-media]').forEach(button=>button.addEventListener('click',()=>{
+      const type=button.dataset.inviteMedia;
+      const media=document.createElement(type==='photo'?'img':type);
+      if(type==='photo'){media.alt='';media.referrerPolicy='no-referrer';}else media.controls=true;
+      media.src=button.dataset.url;
+      button.replaceWith(media);
+    }));
     const form=root.querySelector('form');
     if(!form) return;
     const group=form.querySelector('.companion-forms');
+    let visibleCount=-1;
     function party(){
       if(!group) return;
       const drafts=[...group.querySelectorAll('fieldset')].map(field=>Object.fromEntries([...field.querySelectorAll('[name]')].map(x=>[x.name,x.value])));
-      const count=Math.max(0,Math.min(settings.max,Number(form.elements.count.value)||0));
+      const count=Math.max(0,Math.min(settings.max,Math.trunc(Number(form.elements.count.value)||0)));
+      if(count===visibleCount) return;
+      visibleCount=count;
       group.innerHTML=Array.from({length:count},(_,i)=>{
         const item=drafts[i]??companions[i]??{};
         return '<fieldset><legend>Acompañante '+(i+1)+'</legend><label>Nombre<input name="name" value="'+esc(item.name)+'"></label>'+
@@ -139,7 +149,7 @@ export async function publicRsvp(root,api){
     const stateControl=form.elements.state;
     const toggle=()=>{form.querySelector('.rsvp-fields').hidden=stateControl.value==='No asiste';};
     stateControl.addEventListener('change',toggle);
-    form.elements.count?.addEventListener('change',party);
+    form.elements.count?.addEventListener('input',party);
     party();toggle();
     form.addEventListener('submit',async event=>{
       event.preventDefault();
@@ -151,7 +161,8 @@ export async function publicRsvp(root,api){
       const button=event.submitter;
       button.disabled=true;
       try{
-        await api('/api/rsvp/respond','POST',{token,state:stateControl.value,values:data,companions:partyData});
+        await api('/api/rsvp/respond','POST',{token,state:stateControl.value,
+          values:stateControl.value==='Confirmado'?data:{},companions:stateControl.value==='Confirmado'?partyData:[]});
         root.innerHTML='<main id="main" class="auth panel"><h1>Respuesta guardada</h1><p>Gracias por responder a la invitación.</p>'+(settings.editable?'<button type="button">Modificar respuesta</button>':'')+'</main>';
         root.querySelector('button')?.addEventListener('click',()=>open().catch(showError));
       }catch(error){form.querySelector('.error').textContent=error.message;}

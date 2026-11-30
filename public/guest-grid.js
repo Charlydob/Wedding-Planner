@@ -41,8 +41,8 @@ export function guestGrid(ctx) {
     const filtered=selection();
     grid.innerHTML='<table><thead><tr>'+(writable?'<th><input type="checkbox" data-select-all aria-label="Seleccionar filas visibles"></th>':'')+
       shown.map(col=>'<th>'+esc(col.label)+'</th>').join('')+(writable?'<th>Eliminar</th>':'')+'</tr></thead><tbody>'+
-      filtered.map(row=>'<tr data-index="'+rows.indexOf(row)+'">'+(writable?'<td><input type="checkbox" data-select aria-label="Seleccionar '+esc(row.name||'fila vacía')+'"'+(chosen.has(row)?' checked':'')+'></td>':'')+
-        shown.map(col=>'<td>'+field(col,row[col.id])+'</td>').join('')+(writable?'<td><button type="button" data-remove aria-label="Eliminar '+esc(row.name||'fila vacía')+'">×</button></td>':'')+'</tr>').join('')+
+      filtered.map(row=>'<tr data-index="'+rows.indexOf(row)+'"'+(row.reviewPending?' class="needs-review"':'')+'>'+(writable?'<td><input type="checkbox" data-select aria-label="Seleccionar '+esc(row.name||'fila vacía')+'"'+(chosen.has(row)?' checked':'')+'></td>':'')+
+        shown.map(col=>'<td data-label="'+esc(col.label)+'">'+field(col,row[col.id])+(col.id==='name'&&row.reviewPending?'<small>RSVP por revisar</small>':'')+'</td>').join('')+(writable?'<td><button type="button" data-remove aria-label="Eliminar '+esc(row.name||'fila vacía')+'">×</button></td>':'')+'</tr>').join('')+
       '</tbody></table>'+(filtered.length?'':'<p class="empty">No hay filas para mostrar.</p>');
   }
   async function persist(batch,remove=[]){
@@ -149,7 +149,7 @@ export function guestGrid(ctx) {
     if(!button) return;
     try {
       if(button.matches('[data-expand]')){
-        expanded=!expanded;button.textContent=expanded?'Vista compacta':'Tabla ampliada';draw();
+        expanded=!expanded;grid.classList.toggle('expanded',expanded);button.textContent=expanded?'Vista compacta':'Tabla ampliada';draw();
       }
       if(button.matches('[data-rows]')){
         const count=Number(display.querySelector('[name=rows]').value);

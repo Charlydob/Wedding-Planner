@@ -14,25 +14,38 @@ export const fields = {
   file: {name:'Archivo',supplier:'Proveedor',content:'Contenido'}
 };
 export const serviceKey = supplier => supplier.service ? supplier.category+' / '+supplier.service : supplier.category;
-export const supplierState = supplier => supplier.bookingStage==='Descartado' ? 'Descartado' :
-  supplier.paymentStage==='Pagado'&&['Reservado','Contratado'].includes(supplier.bookingStage??supplier.state) ? 'Pagado' :
-  (supplier.bookingStage && supplier.bookingStage!=='Sin decisión' ? supplier.bookingStage : supplier.state);
+export function supplierState(supplier) {
+  const booking=supplier.bookingStage;
+  if(booking==='Descartado') return 'Descartado';
+  if(booking==='Sin decisión') return supplier.negotiationStage==='Oferta recibida'?'Presupuesto recibido':supplier.contactStage||'Pendiente';
+  if(supplier.paymentStage==='Pagado'&&['Reservado','Contratado'].includes(booking??supplier.state)) return 'Pagado';
+  return booking??supplier.state;
+}
 export const includedServices = supplier => (supplier.includes??'').split(/\n|;/).map(item=>item.trim()).filter(Boolean);
 export function quote(supplier, guests) {
   if (supplier.contract != null && committedStates.includes(supplierState(supplier))) return Math.round(supplier.contract * 100);
-  if (['fixed','per','minimum','extras'].every(key => supplier[key] == null)) return null;
-  const base = Math.max(supplier.minimum ?? 0, (supplier.fixed ?? 0) + (supplier.per ?? 0) * guests);
+  if (['fixed','per','minimum','extras'].every(key => supplier[key] == null) || supplier.per>0&&guests==null) return null;
+  const base = Math.max(supplier.minimum ?? 0, (supplier.fixed ?? 0) + (supplier.per ?? 0) * (guests??0));
   return Math.round((base + (supplier.extras ?? 0)) * (100 + (supplier.vat ?? 0)));
 }
 export function budget(suppliers, payments, wedding, scenario) {
-  const guests = scenario?.headcount ?? wedding.headcount ?? 0;
+  const guests = scenario?.headcount ?? wedding.headcount ?? null;
   const selected = new Set(Object.values(scenario?.choices ?? {}));
   const active = suppliers.filter(s => committedStates.includes(supplierState(s)));
   const occupied = new Set(active.map(serviceKey));
   const proposed = suppliers.filter(s => !occupied.has(serviceKey(s)) && selected.has(s.id) && supplierState(s) !== 'Descartado');
-  const packages = [...active,...proposed].filter(s=>includedServices(s).length);
-  const estimates = proposed.filter(s => !packages.some(p=>p.id!==s.id&&includedServices(p).includes(serviceKey(s))&&
-    (!includedServices(s).includes(serviceKey(p)) || active.includes(p) || String(p.id)<String(s.id))));
+  const covered = new Set(active.flatMap(includedServices));
+  const estimates = [];
+  let pendingOffers = proposed;
+  while (pendingOffers.length) {
+    pendingOffers = pendingOffers.filter(s=>!covered.has(serviceKey(s)));
+    if (!pendingOffers.length) break;
+    const independent = pendingOffers.filter(candidate=>!pendingOffers.some(other=>other!==candidate&&includedServices(other).includes(serviceKey(candidate))));
+    const selectedOffers = independent.length?independent:[pendingOffers[0]];
+    estimates.push(...selectedOffers);
+    selectedOffers.flatMap(includedServices).forEach(group=>covered.add(group));
+    pendingOffers = pendingOffers.filter(item=>!selectedOffers.includes(item));
+  }
   const sum = list => list.reduce((total, s) => total + (quote(s, guests) ?? 0), 0);
   const committed = sum(active);
   const paidBySupplier = new Map();

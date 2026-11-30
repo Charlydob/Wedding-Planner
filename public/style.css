@@ -124,6 +124,7 @@ dialog::backdrop { background:#32221fa6; }
 #notice:empty,.error:empty { display:none; }
 #notice { position:fixed; right:14px; bottom:calc(73px + env(safe-area-inset-bottom)); z-index:5; max-width:min(400px,88vw); padding:10px 14px; color:var(--paper); background:var(--button); border-radius:10px; }
 [hidden] { display:none!important; }
+.guest-rows .needs-review { background:var(--tint); }
 .guest-rows input,.guest-rows select { min-width:105px; }
 .guest-rows input[type=checkbox] { min-width:0; }
 .guest-rows td:first-child,.guest-rows th:first-child { min-width:42px; }
@@ -137,11 +138,21 @@ fieldset { min-width:0; border:1px solid var(--line); border-radius:10px; }
 .rsvp-page img,.rsvp-page video { width:100%; max-height:400px; object-fit:contain; }
 .rsvp-page audio { width:100%; }
 .rsvp-fields,.rsvp-page fieldset { display:grid; gap:8px; margin-block:10px; }
+.invitation-media { margin-block:8px; }
 .invitation-card[data-template=garden] { background:var(--green); }
 .invitation-card[data-template=editorial] { background:var(--blush); border-width:2px; text-align:center; }
 .invitation-envelope[open] .invitation-card { animation:envelope-in .25s ease-out; }
 @keyframes envelope-in { from { transform:translateY(10px); opacity:.5; } to { transform:none; opacity:1; } }
 @media (prefers-reduced-motion:reduce) { .invitation-envelope[open] .invitation-card { animation:none; } }
+@media (max-width:659px) {
+  .guest-rows:not(.expanded) table,.guest-rows:not(.expanded) tbody { display:block; }
+  .guest-rows:not(.expanded) thead { display:block; padding:5px 0; }
+  .guest-rows:not(.expanded) thead th:not(:first-child) { display:none; }
+  .guest-rows:not(.expanded) tbody tr { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; padding:8px; border:1px solid var(--line); border-radius:10px; margin:6px 0; }
+  .guest-rows:not(.expanded) td,.guest-rows:not(.expanded) th { display:block; min-width:0; padding:3px; border:0; }
+  .guest-rows:not(.expanded) td[data-label]::before { display:block; color:var(--muted); font-size:.76rem; content:attr(data-label); }
+  .guest-rows:not(.expanded) td input,.guest-rows:not(.expanded) td select { min-width:0; }
+}
 @media (min-width:660px) {
   main { padding:22px 24px 36px; }
   .cover { grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); }

@@ -3,7 +3,7 @@ import {themes, defaultTheme} from './themes.js';
 import {guestGrid} from './guest-grid.js';
 import {bindInvitations,publicRsvp} from './invitation.js';
 import {bindRoom} from './room.js';
-import {bindCatalog} from './catalog.js';
+import {bindCatalog,publicCatalog} from './catalog.js';
 import {calendarDay, daysUntil, planningSummary} from './dashboard.js';
 
 const root = document.querySelector('#root');
@@ -110,7 +110,7 @@ function timeline() {
   const rows = [
     ...list('event').map(e=>[e.date,e.time,e.name,[e.place,e.notes].filter(Boolean).join(' · ')]),
     ...list('task').filter(t=>t.date && !t.done).map(t=>[t.date,'',t.name,t.phase]),
-    ...list('supplier').filter(s=>s.deadline && s.state!=='Descartado').map(s=>[s.deadline,'',s.name,'Fecha límite · '+s.category]),
+    ...list('supplier').filter(s=>s.deadline && supplierState(s)!=='Descartado').map(s=>[s.deadline,'',s.name,'Fecha límite · '+s.category]),
     ...(current.wedding.date ? [[current.wedding.date,'','Boda',current.wedding.place]] : [])
   ].sort((a,b)=>(a[0]+(a[1]??'')).localeCompare(b[0]+(b[1]??'')));
   return rows.length ? '<ol class="timeline">'+rows.map(([day,time,title,desc])=>'<li><time datetime="'+esc(day)+'">'+date(day)+(time?' · '+esc(time):'')+'</time>'+esc(title)+(desc?' <small>· '+esc(desc)+'</small>':'')+'</li>').join('')+'</ol>' : empty('Todavía no hay fechas en la cronología.');
@@ -177,7 +177,7 @@ function checklist() {
 }
 function suppliers() {
   const items = list('supplier').filter(s=>!category || s.category===category);
-  const guests = selectedScenario()?.headcount ?? current.wedding.headcount ?? 0;
+  const guests = selectedScenario()?.headcount ?? current.wedding.headcount ?? null;
   const files = list('file');
   const comparing = tab==='Comparar';
   const baseline = items.find(item=>item.id===reference);
@@ -185,7 +185,7 @@ function suppliers() {
   return '<div class="toolbar"><h1>'+(comparing?'Comparar proveedores':'Mis opciones')+'</h1>'+add('supplier')+'</div>'+
     select('category','Categoría',[['','Todas'],...pairs(supplierCategories())],category)+
     (items.length ? (comparing?'<section class="panel"><h2>Comparar ofertas</h2>'+select('reference','Proveedor de referencia',[['','Sin referencia'],...items.map(s=>[s.id,s.name])],reference)+
-      '<p class="sub">Usa una referencia dentro del mismo servicio para ver la diferencia.</p>'+'<p class="sub">Importes con IVA para '+guests+' invitados. Un guion indica que falta el precio.</p>'+
+      '<p class="sub">Usa una referencia dentro del mismo servicio para ver la diferencia.</p>'+'<p class="sub">'+(guests===null?'Asistentes sin definir.':'Importes con IVA para '+guests+' invitados.')+' Un guion indica que falta un dato de precio.</p>'+
       table(['Proveedor','Servicio','Estado','Total',...(baseline?['Diferencia']:[]),'Capacidad','Catering externo','Disponibilidad'],items.map(s=>{
         const cost=quote(s,guests);
         const delta=referenceCost!=null&&cost!=null&&serviceKey(s)===serviceKey(baseline)?cost-referenceCost:null;
@@ -216,14 +216,14 @@ function budgetPage() {
     metrics(totals(inputs))+warnings.map(warning=>'<p class="demo">'+esc(warning)+'</p>').join('')+
     '<section class="panel"><h2>Comparar escenarios</h2><p class="sub">Cada escenario incluye una alternativa por servicio. Los compromisos sustituyen a las alternativas y los servicios incluidos se descuentan de la estimación.</p>'+
     (scenarios.length ? table(['Escenario','Invitados','Estimado','Margen','Sin precio','Acciones'],scenarios.map(s=>{
-      const value=totals(s);return [esc(s.name),esc(s.headcount ?? current.wedding.headcount ?? 0),euro(value.estimated),euro(value.margin),esc(value.missing),itemActions(s)];
+      const value=totals(s);return [esc(s.name),esc(s.headcount ?? current.wedding.headcount ?? '—'),euro(value.estimated),euro(value.margin),esc(value.missing),itemActions(s)];
     })) : empty('Crea un escenario para combinar las ofertas.'))+'</section>'+
     '<section class="panel"><div class="toolbar"><h2>Pagos registrados</h2>'+add('payment','Registrar pago')+'</div>'+
     (payments.length ? table(['Fecha','Proveedor','Concepto','Importe','Acciones'],payments.map(p=>[date(p.date),esc(list('supplier').find(s=>s.id===p.supplier)?.name),esc(p.name)+(p.notes?' · '+esc(p.notes):''),euro(Math.round(p.amount*100)),itemActions(p)])) : empty('Todavía no se han registrado pagos.'))+'</section>';
 }
 function guests() {
   const items=list('guest');
-  return '<div class="toolbar"><h1>Invitados</h1><div class="actions">'+btn('Crear invitación','tab','Invitaciones')+add('guest')+'</div>'+'</div><div class="grid metrics">'+rsvp.map(state=>'<div class="card"><small>'+state+'</small><strong>'+items.filter(g=>g.rsvp===state).length+'</strong></div>').join('')+'</div>'+
+  return '<div class="toolbar"><h1>Invitados</h1><div class="actions">'+btn(current.role==='owner'?'Crear invitación':'Invitaciones y respuestas','tab','Invitaciones')+add('guest')+'</div>'+'</div><div class="grid metrics">'+rsvp.map(state=>'<div class="card"><small>'+state+'</small><strong>'+items.filter(g=>g.rsvp===state).length+'</strong></div>').join('')+'</div>'+
     '<section class="panel" id="guest-sheet"><div class="toolbar"><label>Buscar<input name="search" type="search"></label>'+
       '<label>RSVP<select name="status"><option value="">Todos</option>'+options(pairs(rsvp))+'</select></label>'+
       '<label>Orden<select name="order"><option value="">Original</option><option value="name">Nombre</option><option value="rsvp">RSVP</option></select></label>'+
@@ -292,7 +292,7 @@ function render() {
   if(current&&tab==='Invitados') guestGrid({current,esc,api,base:base(),flash,writable:writable()});
   if(current&&tab==='Explorar') bindCatalog({current,api,base:base(),flash,esc,writable:writable(),load,prefill:catalogDraft,canModerate:session.canModerate}).catch(error=>flash(error.message));
   if(current&&tab==='Mesas') bindRoom({current,api,base:base(),flash,esc,writable:writable()}).catch(error=>flash(error.message));
-  if(current&&tab==='Invitaciones') bindInvitations({current,api,base:base(),flash,writable:writable(),pro:session.features?.premiumInvitations,load});
+  if(current&&tab==='Invitaciones') bindInvitations({current,api,base:base(),flash,writable:writable(),canPublish:current.role==='owner',pro:session.features?.premiumInvitations,load});
 }
 const numeric = ['limit','headcount','fixed','per','minimum','extras','vat','deposit','contract','capacity','amount'];
 function formField(kind,key,label,value) {
@@ -463,7 +463,8 @@ document.addEventListener('change',async event=>{
   } catch(error) {flash(error.message);}
 });
 try {
-  if (/^\/rsvp\/?$/.test(location.pathname)) await publicRsvp(root,api);
+  if (/^\/rsvp\/*$/.test(location.pathname)) await publicRsvp(root,api);
+  else if (/^\/catalogo\/*$/.test(location.pathname)) await publicCatalog(root,api,esc);
   else {
     session=await api('/api/session');
     if (session.email) await load(); else render();

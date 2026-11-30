@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
 import { quote,budget } from '../public/model.js';
+import { csvRows,exportCsv } from '../public/guest-data.js';
+import { communityFlags } from '../catalog-service.mjs';
 import { planningSummary } from '../public/dashboard.js';
 
 test('mínimos, IVA, alternativas excluyentes y pagos históricos',()=>{
@@ -21,6 +23,19 @@ test('mínimos, IVA, alternativas excluyentes y pagos históricos',()=>{
   assert.equal(quote(suppliers[3],80),null);
   const result=budget(suppliers,[{supplier:'p1',amount:1000},{supplier:'p2',amount:250}],{limit:20000,headcount:50},{headcount:80,choices:{Pazo:'p2',Catering:'c'}});
   assert.deepEqual(result,{estimated:1655000,committed:500000,paid:125000,pending:400000,margin:320000,missing:0});
+});
+
+test('CSV, paquete complementario y detección de enlaces privados',()=>{
+  assert.deepEqual(csvRows('Nombre;Notas\n"Ana";"a; b"'),[['Nombre','Notas'],['Ana','a; b']]);
+  assert.match(exportCsv([{id:'name',label:'Nombre'}],[{name:'=1+1'}]),/"'=1\+1"/);
+  const suppliers=[
+    {id:'c',category:'Catering',state:'Preseleccionado',fixed:1000,includes:'Decoración'},
+    {id:'d',category:'Decoración',state:'Preseleccionado',fixed:300},
+    {id:'m',category:'Música',service:'Ceremonia',state:'Contratado',contract:250},
+    {id:'f',category:'Música',service:'Fiesta',state:'Contratado',contract:500}
+  ];
+  assert.equal(budget(suppliers,[],{limit:2000},{choices:{Catering:'c','Decoración':'d'}}).estimated,175000);
+  assert.ok(communityFlags({text:'https://example.test/rsvp/#secret'}).includes('Posibles datos privados'));
 });
 
 test('el progreso no cambia al añadir otra alternativa de la misma categoría',()=>{
@@ -121,6 +136,33 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   await request(scoped+'/guest/'+guest,'PUT',{name:'Una invitada',rsvp:'Confirmado'},owner.cookie);
   const activity=(await request(scoped,'GET',null,reader)).value.activity;
   assert.equal(activity[0].response,'Confirmado');
+  await request(scoped+'/guest-columns','PUT',{columns:[{id:'menu',options:['Arroz','Pasta'],hidden:false}]},owner.cookie);
+  const inviteResponse=await request(scoped+'/guest-invitations/'+guest,'POST',{fields:['menu','allergies'],required:['menu'],max:1,editable:false,requireNames:true},owner.cookie);
+  assert.equal(inviteResponse.status,200);
+  const rsvpToken=new URL(inviteResponse.value.link).hash.slice(1);
+  const view=await request('/api/rsvp/view','POST',{token:rsvpToken});
+  assert.deepEqual(view.value.columns.find(col=>col.id==='menu').options,['Arroz','Pasta']);
+  assert.equal(view.value.wedding.limit,undefined);
+  assert.equal(view.value.guest,undefined);
+  const reply={token:rsvpToken,state:'Confirmado',values:{menu:'Arroz'},companions:[{name:'Alex',menu:'Pasta',allergies:'Lácteos'}]};
+  assert.equal((await request('/api/rsvp/respond','POST',{...reply,values:{name:'No autorizado'} })).status,400);
+  assert.equal((await request('/api/rsvp/respond','POST',reply)).status,200);
+  assert.equal((await request('/api/rsvp/respond','POST',reply)).status,409);
+  assert.equal((await request(scoped+'/guest-invitations/'+guest,'DELETE',null,owner.cookie)).status,200);
+  assert.equal((await request('/api/rsvp/view','POST',{token:rsvpToken})).status,404);
+  const table={id:'9c29a3ea-c524-4380-948d-be1d8df2f269',name:'Mesa 1',type:'table',capacity:1,shape:'round',x:500,y:325,width:100,height:100,angle:0};
+  const room={name:'Sala',rev:0,items:[table],assignments:[{guest,table:table.id,seat:1}]};
+  assert.equal((await request(scoped+'/room','PUT',room,owner.cookie)).status,400);
+  table.capacity=2;
+  assert.equal((await request(scoped+'/room','PUT',room,reader)).status,403);
+  assert.equal((await request(scoped+'/room','PUT',room,owner.cookie)).status,200);
+  assert.equal((await request(scoped+'/room','PUT',room,owner.cookie)).status,409);
+  const catalog=await request('/api/catalog');
+  assert.ok(catalog.value.some(item=>item.id==='vilaboa'&&item.source));
+  const post=await request('/api/catalog/vilaboa/posts','POST',{type:'quote',total:1000,attendees:50,unit:'total',date:'2026-11-30',consent:true},owner.cookie);
+  assert.equal(post.status,200);
+  assert.equal((await request('/api/catalog/vilaboa/posts')).value.length,0);
+  assert.equal((await request('/api/catalog/moderation','GET',null,owner.cookie)).status,403);
   assert.equal((await request(scoped,'GET',null,stranger)).status,404);
   assert.equal((await request(scoped,'PUT',{name:'Prohibido'},reader)).status,403);
   const editorInvite=await inviter('editor','editor');
