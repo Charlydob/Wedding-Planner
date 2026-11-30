@@ -1,6 +1,7 @@
 import {categories, phases, states, committedStates, rsvp, fields, quote, budget, serviceKey, supplierState} from './model.js';
 import {themes, defaultTheme} from './themes.js';
 import {guestGrid} from './guest-grid.js';
+import {bindInvitations,publicRsvp} from './invitation.js';
 import {calendarDay, daysUntil, planningSummary} from './dashboard.js';
 
 const root = document.querySelector('#root');
@@ -21,7 +22,7 @@ const sections = [
   ['Organización','Checklist','▤'], ['Proveedores','Proveedores','◇'], ['Inicio','Inicio','⌂'],
   ['Invitados','Invitados','♧'], ['Ajustes','Ajustes','⚙']
 ];
-const sectionOf = {'Checklist':'Organización','Agenda':'Organización','Presupuesto':'Proveedores','Comparar':'Proveedores','Accesos':'Ajustes'};
+const sectionOf = {'Checklist':'Organización','Agenda':'Organización','Presupuesto':'Proveedores','Comparar':'Proveedores','Invitaciones':'Invitados','Accesos':'Ajustes'};
 const themeName = id => themes.find(theme=>theme.id===id)?.name;
 const shortDateTime = new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Madrid'});
 const labels = {supplier:'Proveedor',task:'Tarea',guest:'Invitado',event:'Evento',payment:'Pago',scenario:'Escenario',file:'Adjunto',wedding:'Boda'};
@@ -220,7 +221,7 @@ function budgetPage() {
 }
 function guests() {
   const items=list('guest');
-  return '<div class="toolbar"><h1>Invitados</h1>'+add('guest')+'</div><div class="grid metrics">'+rsvp.map(state=>'<div class="card"><small>'+state+'</small><strong>'+items.filter(g=>g.rsvp===state).length+'</strong></div>').join('')+'</div>'+
+  return '<div class="toolbar"><h1>Invitados</h1><div class="actions">'+btn('Crear invitación','tab','Invitaciones')+add('guest')+'</div>'+'</div><div class="grid metrics">'+rsvp.map(state=>'<div class="card"><small>'+state+'</small><strong>'+items.filter(g=>g.rsvp===state).length+'</strong></div>').join('')+'</div>'+
     '<section class="panel" id="guest-sheet"><div class="toolbar"><label>Buscar<input name="search" type="search"></label>'+
       '<label>RSVP<select name="status"><option value="">Todos</option>'+options(pairs(rsvp))+'</select></label>'+
       '<label>Orden<select name="order"><option value="">Original</option><option value="name">Nombre</option><option value="rsvp">RSVP</option></select></label>'+
@@ -257,8 +258,8 @@ function settings() {
     (current?.role==='owner'?btn('Gestionar accesos','tab','Accesos'):'')+
     btn('Cerrar sesión','logout')+'</div></section>';
 }
-const pages = {'Inicio':dashboard,'Checklist':checklist,'Agenda':agenda,'Proveedores':suppliers,'Comparar':suppliers,'Presupuesto':budgetPage,'Invitados':guests,'Ajustes':settings,'Accesos':accessPage};
-const subpages = {'Organización':[['Checklist','Tareas'],['Agenda','Agenda y cronología']], 'Proveedores':[['Proveedores','Mis opciones'],['Comparar','Comparar'],['Presupuesto','Presupuesto']], 'Ajustes':[['Ajustes','Preferencias'],['Accesos','Accesos']]};
+const pages = {'Inicio':dashboard,'Checklist':checklist,'Agenda':agenda,'Proveedores':suppliers,'Comparar':suppliers,'Presupuesto':budgetPage,'Invitados':guests,'Invitaciones':()=>'<h1>Invitaciones</h1><div id="invitation-editor"></div>','Ajustes':settings,'Accesos':accessPage};
+const subpages = {'Organización':[['Checklist','Tareas'],['Agenda','Agenda y cronología']], 'Proveedores':[['Proveedores','Mis opciones'],['Comparar','Comparar'],['Presupuesto','Presupuesto']], 'Invitados':[['Invitados','Lista de invitados'],['Invitaciones','Invitaciones y respuestas']], 'Ajustes':[['Ajustes','Preferencias'],['Accesos','Accesos']]};
 function renderNav(parent) {
   if (!current) return '';
   return '<nav class="main-nav" aria-label="Navegación principal">'+sections.map(([name,target,glyph])=>
@@ -286,6 +287,7 @@ function render() {
     renderSubnav(parent)+(current || tab==='Ajustes' ? pages[tab]() :
       '<section class="hero"><div class="cover-copy"><h1>Empieza tu cuaderno</h1><p>Organiza la boda desde un espacio que puedes compartir con tu pareja.</p><div class="actions">'+btn('Crear boda','new','','wedding',true)+btn('Explorar datos de ejemplo','demo')+'</div></div></section>')+'</main></div>';
   if(current&&tab==='Invitados') guestGrid({current,esc,api,base:base(),flash,writable:writable()});
+  if(current&&tab==='Invitaciones') bindInvitations({current,api,base:base(),flash,writable:writable(),pro:session.availableThemes?.length>1,load});
 }
 const numeric = ['limit','headcount','fixed','per','minimum','extras','vat','deposit','contract','capacity','amount'];
 function formField(kind,key,label,value) {
@@ -450,7 +452,10 @@ document.addEventListener('change',async event=>{
   } catch(error) {flash(error.message);}
 });
 try {
-  session=await api('/api/session');
-  if (session.email) await load(); else render();
+  if (/^\/rsvp\/?$/.test(location.pathname)) await publicRsvp(root,api);
+  else {
+    session=await api('/api/session');
+    if (session.email) await load(); else render();
+  }
 } catch(error) {root.innerHTML='<main id="main"><h1>Cuaderno de boda</h1><p class="error">'+esc(error.message)+'</p><a href="/">Reintentar</a></main>';}
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});

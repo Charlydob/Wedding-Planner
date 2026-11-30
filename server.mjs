@@ -7,6 +7,7 @@ import { dirname } from 'node:path';
 import { categories, phases, states, committedStates, rsvp, fields, quote, serviceKey, supplierState, includedServices } from './public/model.js';
 import { defaultTheme, themes } from './public/themes.js';
 import { guestConfig, guestPatch } from './guest-service.mjs';
+import { invitationSettings, invitationView, responseFor } from './invitation-service.mjs';
 
 const port = Number(process.env.PORT ?? 3047);
 const origin = new URL(process.env.APP_ORIGIN ?? 'http://localhost:'+port).origin;
@@ -32,6 +33,10 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,wedding TEXT NOT NULL REFERENCES weddings(id), kind TEXT NOT NULL,data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS records_scope ON records(wedding,kind);
   CREATE TABLE IF NOT EXISTS initial_access(id INTEGER PRIMARY KEY CHECK(id=1), hash TEXT NOT NULL, expires INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS guest_invites(
+    wedding TEXT REFERENCES weddings(id), guest TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+    hash TEXT UNIQUE NOT NULL, data TEXT NOT NULL, responded INTEGER NOT NULL DEFAULT 0
+  );
   CREATE TABLE IF NOT EXISTS wedding_settings(wedding TEXT REFERENCES weddings(id), key TEXT, data TEXT NOT NULL, PRIMARY KEY(wedding,key));
   CREATE TABLE IF NOT EXISTS preferences(user TEXT PRIMARY KEY REFERENCES users(id), theme TEXT NOT NULL DEFAULT 'journey', plan TEXT NOT NULL DEFAULT 'free');
   CREATE TABLE IF NOT EXISTS activity(
@@ -222,6 +227,7 @@ function previewWedding(res) {
 const staticFiles = {
   '/':['index.html','text/html; charset=utf-8'], '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'], '/model.js':['model.js','text/javascript; charset=utf-8'],
+  '/invitation.js':['invitation.js','text/javascript; charset=utf-8'],
   '/guest-data.js':['guest-data.js','text/javascript; charset=utf-8'], '/guest-grid.js':['guest-grid.js','text/javascript; charset=utf-8'],
   '/themes.js':['themes.js','text/javascript; charset=utf-8'], '/dashboard.js':['dashboard.js','text/javascript; charset=utf-8'],
   '/editorial.webp':['editorial.webp','image/webp'], '/botanical.webp':['botanical.webp','image/webp'],
@@ -250,7 +256,7 @@ async function body(req) {
 async function handle(req,res) {
   const path = new URL(req.url,origin).pathname.replace(/\/+$/,'') || '/';
   const method = req.method;
-  const asset = ['/setup','/login'].includes(path) ? assets['/'] : assets[path];
+  const asset = ['/setup','/login','/rsvp'].includes(path) ? assets['/'] : assets[path];
   if (['GET','HEAD'].includes(method) && asset) {
     const [data,mime] = asset;
     res.writeHead(200,{'Content-Type':mime,'Content-Length':data.length});
@@ -264,6 +270,26 @@ async function handle(req,res) {
   if (write && req.headers.origin !== origin) fail(403,'Origen de solicitud inválido.');
   const user = userOf(req);
   const send = data => reply(res,200,data);
+  if (method==='POST'&&['/api/rsvp/view','/api/rsvp/respond'].includes(path)) {
+    throttle('rsvp:'+(production?req.headers['x-forwarded-for']?.split(',').at(-1)?.trim()??req.socket.remoteAddress:req.socket.remoteAddress),90,600000);
+    const input=await body(req);
+    if(typeof input.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(input.token)) fail(404,'Esta invitación no está disponible.');
+    const invite=get('SELECT * FROM guest_invites WHERE hash=?',hash(input.token));
+    if(!invite) fail(404,'Esta invitación no está disponible.');
+    const guest=unpack(record(invite.wedding,invite.guest,'guest'));
+    const settings=JSON.parse(invite.data);
+    const config=setting(invite.wedding,'guests',[]);
+    const wedding=unpack(get('SELECT * FROM weddings WHERE id=?',invite.wedding));
+    if(path.endsWith('/view')) return send({settings,wedding:{name:wedding.name,date:wedding.date,place:wedding.place},
+      ...invitationView(settings,guest,config),locked:!!invite.responded&&!settings.editable});
+    if(invite.responded&&!settings.editable) fail(409,'Ya enviaste tu respuesta.');
+    const result=responseFor(input,settings,guest,config,check);
+    return send(tx(()=>{
+      run('UPDATE records SET data=? WHERE wedding=? AND id=?',JSON.stringify(result),invite.wedding,invite.guest);
+      run('UPDATE guest_invites SET responded=1 WHERE guest=?',invite.guest);
+      return {ok:true};
+    }));
+  }
   if (path === '/api/session' && method === 'GET') {
     return send({email:user?.email,setupRequired:noAccounts(),...(preview?{preview:true}:{}),
       ...(user?accountPreferences(user.id):{})});
@@ -380,6 +406,27 @@ async function handle(req,res) {
     run('UPDATE weddings SET data=? WHERE id=?',JSON.stringify(data),w);
     return send({ok:true});
   }
+  if(kind==='guest-invitations'){
+    if(method==='GET') return send(all('SELECT guest,data,responded FROM guest_invites WHERE wedding=?',w).map(item=>({...item,data:JSON.parse(item.data)})));
+    check(typeof id==='string'&&record(w,id,'guest'),'Invitado inexistente.');
+    if(method==='POST'){
+      const config=invitationSettings(await scopedBody(),setting(w,'guests',[]),accountPreferences(user.id).availableThemes.length>1,check);
+      const token=random();
+      run('INSERT INTO guest_invites(wedding,guest,hash,data) VALUES(?,?,?,?) ON CONFLICT(guest) DO UPDATE SET hash=excluded.hash,data=excluded.data',w,id,hash(token),JSON.stringify(config));
+      return send({link:origin+'/rsvp#'+token});
+    }
+    if(method==='DELETE'){
+      run('DELETE FROM guest_invites WHERE wedding=? AND guest=?',w,id);
+      return send({ok:true});
+    }
+  }
+  if(kind==='guest-review'&&id&&method==='PUT'){
+    const entry=record(w,id,'guest');
+    if(!entry) fail(404,'Invitado inexistente.');
+    const guest=unpack(entry);delete guest.id;delete guest.reviewPending;
+    run('UPDATE records SET data=? WHERE wedding=? AND id=?',JSON.stringify(guest),w,id);
+    return send({ok:true});
+  }
   if (kind === 'guest-columns' && method === 'PUT') {
     const columns=guestConfig(await scopedBody(),check);
     saveSetting(w,'guests',columns);
@@ -479,7 +526,8 @@ const server = http.createServer((req,res)=>{
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('X-Content-Type-Options','nosniff');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  const publicCard=/^\/rsvp\/?(?:\?|$)/.test(req.url);
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"+(publicCard?"; img-src 'self' https:; media-src https:":""));
   handle(req,res).catch(error=>{
     if (res.headersSent) return res.destroy();
     if (!error.status) console.error(error);
