@@ -13,9 +13,9 @@ npm start
 
 Abre http://localhost:3047. El primer acceso usa una invitación inicial emitida para esa base de datos. Después de activar tu cuenta puedes crear una boda en blanco. También puedes elegir **Explorar datos de ejemplo** desde una cuenta sin bodas. Los datos de ejemplo están marcados y no tienen fecha de boda. La aplicación instalada como PWA requiere conexión para acceder a datos y editarlos.
 
-## Vista de prueba de la iteración 09
+## Vista de prueba de la iteración 10
 
-En la rama V2, ejecuta `npm run preview` y abre [la vista local](http://127.0.0.1:3064/). Pulsa **Abrir boda de ejemplo** para probar Inicio y los cinco temas con una sesión ficticia. La vista usa su propia base en `data/iteration09-preview.sqlite` y solo escucha en este ordenador. Para el plan de la V2 y las comprobaciones de esta etapa, consulta el [registro de la iteración 09](docs/jornada-v2-09.md).
+En la rama V2, ejecuta `npm run preview` y abre [la vista local](http://127.0.0.1:3066/). Pulsa **Abrir boda de ejemplo** para probar Inicio y los cinco temas con una sesión ficticia. La vista usa su propia base en `data/iteration10-preview.sqlite` y solo escucha en este ordenador. Para el plan de la V2 y las comprobaciones de esta etapa, consulta el [registro de la iteración 10](docs/jornada-v2-10.md).
 
 ## Accesos
 

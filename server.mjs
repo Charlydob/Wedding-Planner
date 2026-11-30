@@ -277,6 +277,9 @@ function previewWedding(res) {
     add(wedding,'event',{name:'Visita al pazo',date:dateFromNow(9),time:'17:30',place:'A Coruña'});
     add(wedding,'guest',{name:'Lucía · ejemplo',rsvp:'Confirmado'});
     add(wedding,'guest',{name:'Dani · ejemplo',rsvp:'Pendiente'});
+    const examples=[['Iria Souto','Lasaña'],['Martín Rey','Arroz'],['Noa Vidal','Lasaña'],['Bruno Paz','Arroz'],['Sara Lago','Lasaña'],['Leo Castro','Arroz']];
+    examples.forEach(([name,menu],index)=>add(wedding,'guest',{name:name+' · ejemplo',menu,rsvp:index<4?'Confirmado':'Pendiente'}));
+    saveSetting(wedding,'guests',[{id:'menu',label:'Menú',type:'choice',options:['Lasaña','Arroz'],hidden:false}]);
     setSession(res,user,null);
   });
   return {email,preview:true,setupRequired:false,canModerate:true,...accountPreferences(user)};
@@ -286,6 +289,8 @@ const staticFiles = {
   '/app.js':['app.js','text/javascript; charset=utf-8'], '/model.js':['model.js','text/javascript; charset=utf-8'],
   '/account.js':['account.js','text/javascript; charset=utf-8'],
   '/catalog.js':['catalog.js','text/javascript; charset=utf-8'],
+  '/room-art.js':['room-art.js','text/javascript; charset=utf-8'],
+  '/room-atlas.webp':['room-atlas.webp','image/webp'], '/pazo.webp':['pazo.webp','image/webp'],
   '/room.js':['room.js','text/javascript; charset=utf-8'], '/room-data.js':['room-data.js','text/javascript; charset=utf-8'],
   '/invitation.js':['invitation.js','text/javascript; charset=utf-8'],
   '/guest-data.js':['guest-data.js','text/javascript; charset=utf-8'], '/guest-grid.js':['guest-grid.js','text/javascript; charset=utf-8'],

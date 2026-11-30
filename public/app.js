@@ -263,13 +263,40 @@ function settings() {
     (current?.role==='owner'?btn('Gestionar accesos','tab','Accesos'):'')+
     btn('Cerrar sesión','logout')+'</div></section>';
 }
-const pages = {'Inicio':dashboard,'Checklist':checklist,'Agenda':agenda,'Mesas':()=>'<h1>Distribución de mesas</h1><div id="room-editor" aria-live="polite"></div>','Proveedores':suppliers,'Comparar':suppliers,'Explorar':()=>'<h1>Explorar proveedores</h1><div id="community-catalog"></div>','Presupuesto':budgetPage,'Invitados':guests,'Invitaciones':()=>'<h1>Invitaciones</h1><div id="invitation-editor"></div>','Ajustes':settings,'Accesos':accessPage};
+const pages = {'Inicio':dashboard,'Checklist':checklist,'Agenda':agenda,'Mesas':()=>'<div id="room-editor"></div>','Proveedores':suppliers,'Comparar':suppliers,'Explorar':()=>'<h1>Explorar proveedores</h1><div id="community-catalog"></div>','Presupuesto':budgetPage,'Invitados':guests,'Invitaciones':()=>'<h1>Invitaciones</h1><div id="invitation-editor"></div>','Ajustes':settings,'Accesos':accessPage};
 const subpages = {'Organización':[['Checklist','Tareas'],['Agenda','Agenda y cronología'],['Mesas','Plano y mesas']], 'Proveedores':[['Explorar','Explorar'],['Proveedores','Mis opciones'],['Comparar','Comparar'],['Presupuesto','Presupuesto']], 'Invitados':[['Invitados','Lista de invitados'],['Invitaciones','Invitaciones y respuestas']], 'Ajustes':[['Ajustes','Preferencias'],['Accesos','Accesos']]};
+const navPaths={
+  Inicio:'M3 11l9-8 9 8M5 10v10h14V10m-10 10v-6h6v6',
+  Organización:'M4 6h16v15H4zM8 3v6m8-6v6M4 10h16m-12 5h3m2 0h3',
+  Proveedores:'M4 10v10h16V10M3 10l2-6h14l2 6c-2 2-4 2-6 0-2 2-4 2-6 0-2 2-4 2-6 0m6 10v-5h6v5',
+  Invitados:'M8 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm8-1a3 3 0 1 0-2-5m-12 13v-2c0-3 3-4 6-4s6 1 6 4v2m3 0v-2c0-1-.4-2-1-3 3 0 5 1 5 3v2',
+  Ajustes:'M12 3v4m0 10v4M3 12h4m10 0h4M6 6l3 3m6 6 3 3M6 18l3-3m6-6 3-3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z'
+};
+const navIcon=name=>'<svg viewBox="0 0 24 24" aria-hidden="true" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+navPaths[name]+'"/></svg>';
 function renderNav(parent) {
   if (!current) return '';
-  return '<nav class="main-nav" aria-label="Navegación principal">'+sections.map(([name,target,glyph])=>
+  return '<nav class="main-nav" aria-label="Navegación principal">'+sections.map(([name,target])=>
     '<button type="button" data-action="tab" data-id="'+target+'"'+(parent===name?' aria-current="page"':'')+
-    '><span class="nav-icon" aria-hidden="true">'+glyph+'</span><span>'+name+'</span></button>').join('')+'</nav>';
+    '><span class="nav-icon" aria-hidden="true">'+navIcon(name)+'</span><span>'+name+'</span></button>').join('')+'</nav>';
+}
+function desktopNav(parent){
+  if(!current) return '';
+  const ordered=['Inicio','Organización','Proveedores','Invitados','Ajustes'];
+  return '<nav class="editorial-sidebar-nav" aria-label="Navegación del cuaderno">'+ordered.map(name=>{
+    const target=sections.find(section=>section[0]===name)[1];
+    const trail=(subpages[name]??[]).filter(([key])=>key!=='Accesos'||current.role==='owner');
+    return '<div class="sidebar-group"><button type="button" data-action="tab" data-id="'+target+'"'+(parent===name?' aria-current="page"':'')+'>'+navIcon(name)+
+      '<span>'+name+'</span>'+(trail.length?'<span class="sidebar-chevron" aria-hidden="true">⌄</span>':'')+'</button>'+
+      (parent===name&&trail.length?'<div class="sidebar-trail">'+trail.map(([key,label])=>btn(label,'tab',key).replace('type="button"','type="button"'+(key===tab?' aria-current="page"':''))).join('')+'</div>':'')+'</div>';
+  }).join('')+'</nav>';
+}
+function sidebarProgress(){
+  if(!current) return '';
+  const result=planningSummary(list('task'),list('supplier'));
+  const days=daysUntil(current.wedding.date,calendarDay());
+  return '<section class="sidebar-progress"><h2>Progreso general</h2>'+
+    (result.percent==null?'<p>Sin tareas ni decisiones</p>':'<strong>'+result.percent+' %</strong><progress max="100" value="'+result.percent+'" aria-label="Progreso general"></progress>')+
+    '<p>'+(days==null?'Fecha por decidir':days===0?'Hoy es la boda':days>0?'Boda en '+days+' días':'Boda celebrada')+'</p></section>';
 }
 function renderSubnav(parent) {
   if (!current || !subpages[parent]) return '';
@@ -284,11 +311,13 @@ function render() {
   if (!session?.email) return auth();
   const invite = inviteToken ? '<section class="demo">Hay una invitación para esta cuenta. '+btn('Aceptar invitación','accept')+' '+btn('Descartar','discard')+'</section>' : '';
   const parent = sectionOf[tab] ?? tab;
-  root.innerHTML = '<div class="shell'+(current?' has-nav':'')+'"><header class="topbar"><div class="topbar-inner">'+
-    '<button class="wordmark" type="button" data-action="tab" data-id="Inicio">Cuaderno <i>de</i> boda</button>'+
+  root.innerHTML = '<div class="shell'+(current?' has-nav':'')+' '+(tab==='Mesas'?'floor-page':'')+'"><header class="topbar"><div class="topbar-inner">'+
+    '<div class="sidebar-brand"><img src="/botanical.webp" alt="" class="brand-leaf"><button class="wordmark" type="button" data-action="tab" data-id="Inicio">Nuestra Boda <span aria-hidden="true">♡</span></button>'+
+    (current?'<p class="sidebar-couple">'+esc(current.wedding.name)+'</p><p class="sidebar-date">'+date(current.wedding.date)+'</p>'+(current.wedding.demo?'<p class="sidebar-sample">Ejemplo ficticio</p>':''):'')+
+    '<img src="/pazo.webp" alt="" class="brand-house"></div>'+
     (weddings.length>1 ? select('wedding','Boda activa',weddings.map(w=>[w.id,w.name]),current?.wedding.id):'')+
-    renderNav(parent)+(current?'':btn('Ajustes','tab','Ajustes'))+'</div></header>'+
-    '<main id="main" tabindex="-1">'+invite+(current?.wedding.demo?'<p class="demo">Boda de ejemplo · todos los datos son ficticios</p>':'')+
+    renderNav(parent)+desktopNav(parent)+sidebarProgress()+(current?'':btn('Ajustes','tab','Ajustes'))+'</div></header>'+
+    '<main id="main" tabindex="-1">'+invite+(current?.wedding.demo?'<p class="demo sample-mark">Boda de ejemplo · todos los datos son ficticios</p>':'')+
     renderSubnav(parent)+(current || tab==='Ajustes' ? pages[tab]() :
       '<section class="hero"><div class="cover-copy"><h1>Empieza tu cuaderno</h1><p>Organiza la boda desde un espacio que puedes compartir con tu pareja.</p><div class="actions">'+btn('Crear boda','new','','wedding',true)+btn('Explorar datos de ejemplo','demo')+'</div></div></section>')+'</main></div>';
   if(current&&tab==='Invitados') guestGrid({current,esc,api,base:base(),flash,writable:writable()});

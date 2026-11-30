@@ -11,7 +11,8 @@ export function roomGeometry(raw,check,privateLabels=true){
     const name=privateLabels?item.name:roomTypes[type]+' '+(index+1);
     check(typeof name==='string'&&name.trim()&&name.length<=80,'Nombre de elemento inválido.');
     if(type==='table') check(Number.isInteger(item.capacity)&&item.capacity>=1&&item.capacity<=100&&['round','rectangle'].includes(item.shape),'Forma o capacidad inválida.');
-    return {id,type,x,y,width,height,angle,name,...(type==='table'?{capacity:item.capacity,shape:item.shape}:{})};
+    if(type==='table'&&item.style!==undefined) check(item.style==='presidential'&&item.shape==='rectangle','La mesa presidencial debe ser rectangular.');
+    return {id,type,x,y,width,height,angle,name,...(type==='table'?{capacity:item.capacity,shape:item.shape,...(item.style?{style:item.style}:{})}:{})};
   });
 }
 

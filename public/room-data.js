@@ -5,7 +5,21 @@ export function toLocal(point,item){
   const angle=-item.angle*Math.PI/180,dx=point.x-item.x,dy=point.y-item.y;
   return {x:dx*Math.cos(angle)-dy*Math.sin(angle),y:dx*Math.sin(angle)+dy*Math.cos(angle)};
 }
-export const roomTypes={table:'Mesa',wall:'Pared',door:'Puerta',chair:'Silla',dance:'Pista de baile',stage:'Escenario'};
+export const roomObjects={
+  table:{label:'Mesa',size:[110,92],asset:'round'},
+  chair:{label:'Silla',size:[35,35],asset:'chair'},
+  floral:{label:'Centro floral',size:[45,37],asset:'floral'},
+  floor:{label:'Suelo',size:[350,250],asset:'floor'},
+  wall:{label:'Pared',size:[218,24],asset:'wall'},
+  door:{label:'Puerta',size:[85,46],asset:'door'},
+  window:{label:'Ventana',size:[77,34],asset:'window'},
+  plant:{label:'Vegetación',size:[60,60],asset:'plant'},
+  light:{label:'Iluminación',size:[32,40],asset:'light'},
+  dance:{label:'Pista de baile',size:[175,140],asset:'dance'},
+  stage:{label:'Escenario',size:[185,76],asset:'dance'},
+  decor:{label:'Decoración',size:[62,62],asset:'decor'}
+};
+export const roomTypes=Object.fromEntries(Object.entries(roomObjects).map(([type,item])=>[type,item.label]));
 export const seatsNeeded=guest=>1+Math.min(30,guest.companions??guest.party?.length??0);
 export function weddingRoster(guests) {
   return guests.filter(guest=>guest.rsvp!=='No asiste').flatMap(guest=>[
