@@ -1,3 +1,7 @@
-# Diseño
+# Wedding Planner V2 · Romantic Editorial
 
-Cuaderno de planificación privado en español. Fondo marfil, tinta verde bosque y acentos terracota para avisos. Titulares serif, controles sans y números tabulares en importes. Navegación lateral en escritorio y menú flexible en móvil. Tablas de comparación desplazables dentro de su panel. Indicadores de progreso con etiquetas numéricas, foco visible y estados textuales. Sin animaciones ni recursos externos.
+Dirección visual 1.0, pendiente de aprobación de la implementación. Un cuaderno compartido, cálido y compacto. Composición de revista con fotografía original, ilustración botánica de acento, contenido útil en primera pantalla y tipografía serif editorial en títulos. Tipografía de sistema para controles y datos. La fotografía cumple un papel decorativo y nunca transmite información imprescindible.
+
+Tokens semánticos en style.css. Cinco paletas declaran el mismo conjunto de cuatro colores; de ahí salen fondo, tintes y acentos. Las superficies claras y una tinta oscura conservan contraste en las cinco paletas. Las acciones principales mantienen un fondo oscuro y texto claro. Separación por bordes finos y ritmo de 8 px; radios de 12–22 px. Controles con foco visible, etiquetas y estados activos textuales.
+
+En móvil, navegación inferior fija con cinco destinos y el botón Inicio en el centro. Respetar áreas seguras y reservar espacio al final del documento. En escritorio, navegación horizontal arriba. Mantener las subsecciones en la misma vista superior. Las tablas desbordan dentro de su propio contenedor. Reutilizar botones, tarjetas, listas, etiquetas, campos y diálogos en todas las vistas. Sin carruseles ni animaciones ornamentales; el enfoque y la navegación no dependen de movimiento. Una fotografía comprimida y recursos locales. Las paletas cambian el tema, no la identidad estructural.

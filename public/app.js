@@ -1,4 +1,6 @@
 import {categories, phases, states, committedStates, rsvp, fields, quote, budget} from './model.js';
+import {themes, defaultTheme} from './themes.js';
+import {calendarDay, daysUntil, planningSummary} from './dashboard.js';
 
 const root = document.querySelector('#root');
 const dialog = document.querySelector('#editor');
@@ -14,7 +16,13 @@ let inviteToken = invitation;
 let setupToken = new URLSearchParams(location.hash.slice(1)).get('activate');
 if (setupToken) history.replaceState(null,'','/setup');
 let session, weddings = [], current, access, scenario, tab = 'Inicio', category = '', noticeTimer;
-const tabs = ['Inicio','Checklist','Agenda','Proveedores','Presupuesto','Invitados','Accesos'];
+const sections = [
+  ['Organización','Checklist','▤'], ['Proveedores','Proveedores','◇'], ['Inicio','Inicio','⌂'],
+  ['Invitados','Invitados','♧'], ['Ajustes','Ajustes','⚙']
+];
+const sectionOf = {'Checklist':'Organización','Agenda':'Organización','Presupuesto':'Proveedores','Accesos':'Ajustes'};
+const themeName = id => themes.find(theme=>theme.id===id)?.name;
+const shortDateTime = new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Madrid'});
 const labels = {supplier:'Proveedor',task:'Tarea',guest:'Invitado',event:'Evento',payment:'Pago',scenario:'Escenario',file:'Adjunto',wedding:'Boda'};
 const role = {owner:'Propietario',editor:'Edición',viewer:'Lectura'};
 const list = kind => current?.records.filter(item=>item.kind===kind) ?? [];
@@ -49,6 +57,7 @@ async function load(id) {
   render();
 }
 function auth(mode='login') {
+  if (session?.preview) return previewGate();
   if (session?.setupRequired) return setup();
   const signup = mode === 'register';
   root.innerHTML = '<main id="main" class="auth panel"><p class="kicker">Planificación privada</p><h1>Cuaderno de boda</h1>'+
@@ -59,6 +68,12 @@ function auth(mode='login') {
     '<label>Contraseña<input name="password" type="password" autocomplete="'+(signup?'new-password':'current-password')+'" minlength="12" maxlength="128" required></label>'+
     '<p class="error" role="alert"></p><div class="actions"><button class="primary">'+(signup?'Crear cuenta':'Entrar')+'</button>'+
     (inviteToken?btn(signup?'Ya tengo cuenta':'Crear cuenta','auth',signup?'login':'register'):'')+'</div></form></main>';
+}
+function previewGate() {
+  root.innerHTML = '<main id="main" class="auth panel"><p class="kicker">Vista de prueba V2</p><h1>Cuaderno de boda</h1>'+
+    '<p>Explora el nuevo diseño con una boda ficticia. Los cambios de esta sesión se guardan únicamente en esta vista.</p>'+
+    '<img class="preview-photo" src="/editorial.webp" alt="" width="960" height="640">'+
+    btn('Abrir boda de ejemplo','preview','','',true)+'</main>';
 }
 function setup() {
   if (location.pathname !== '/setup') history.replaceState(null,'','/setup');
@@ -95,20 +110,54 @@ function timeline() {
   return rows.length ? '<ol class="timeline">'+rows.map(([day,time,title,desc])=>'<li><time datetime="'+esc(day)+'">'+date(day)+(time?' · '+esc(time):'')+'</time>'+esc(title)+(desc?' <small>· '+esc(desc)+'</small>':'')+'</li>').join('')+'</ol>' : empty('Todavía no hay fechas en la cronología.');
 }
 function dashboard() {
+  const {wedding,activity} = current;
   const tasks = list('task');
   const suppliers = list('supplier');
-  const confirmed = list('guest').filter(g=>g.rsvp==='Confirmado').length;
-  return '<section class="hero"><p class="kicker">Tu planificación</p><h1>'+esc(current.wedding.name)+'</h1><p class="sub">'+esc([current.wedding.place,date(current.wedding.date)].filter(Boolean).join(' · '))+'</p>'+
-    (writable()?btn('Editar boda','edit','','wedding'):'')+'</section>'+
-    '<h2>Presupuesto'+(selectedScenario()?' · '+esc(selectedScenario().name):'')+'</h2>'+metrics(totals(selectedScenario()))+
-    '<div class="grid"><section class="card"><h2>Avance por fase</h2>'+phases.map(phase=>{
-      const items=tasks.filter(t=>t.phase===phase);return progress(phase,items.filter(t=>t.done).length,items.length);
-    }).join('')+'</section><section class="card"><h2>Avance por categoría</h2>'+categories.map(cat=>{
+  const guests = list('guest');
+  const confirmed = guests.filter(g=>g.rsvp==='Confirmado').length;
+  const data = totals(selectedScenario());
+  const today = calendarDay();
+  const days = daysUntil(wedding.date,today);
+  const summary = planningSummary(tasks,suppliers);
+  const candidate = category => suppliers.filter(s=>s.category===category && s.state!=='Descartado')
+    .sort((first,second)=>states.indexOf(second.state)-states.indexOf(first.state))[0];
+  const upcoming = [
+    ...tasks.filter(t=>!t.done).map(t=>({...t,type:'Tarea'})),
+    ...list('event').filter(e=>e.date>=today).map(e=>({...e,type:'Cita'}))
+  ].sort((a,b)=>(a.date??'9999').localeCompare(b.date??'9999') || (a.time??'').localeCompare(b.time??'')).slice(0,5);
+  const actionList = (items,emptyMessage) => items.length ? '<ul class="editorial-list">'+items.join('')+'</ul>' : empty(emptyMessage);
+  const story = (title,content,action) => '<section class="card story"><div class="section-heading"><h2>'+title+'</h2>'+action+'</div>'+content+'</section>';
+  const remaining = days === null ? 'Fecha por decidir' : days === 0 ? 'Hoy es el gran día' : days < 0 ? 'La boda ya se celebró' : days+' '+(days===1?'día':'días para la boda');
+  return '<section class="hero cover"><div class="cover-copy"><p class="kicker">'+esc([wedding.place,wedding.date?date(wedding.date):null].filter(Boolean).join(' · ')||'Mi boda')+'</p>'+
+    '<h1>'+esc(wedding.name)+'</h1><p class="countdown">'+esc(remaining)+'</p>'+
+    (writable()?btn('Editar boda','edit','','wedding'):'')+'</div>'+
+    '<img class="cover-photo" src="/editorial.webp" alt="" width="960" height="640" fetchpriority="high"></section>'+
+    '<div class="dashboard-overview">'+
+    story('Planificación','<div class="stat">'+(summary.percent===null?'—':summary.percent+' %')+'</div>'+
+      (summary.steps?progress('Pasos completados',summary.complete+summary.decided.length,summary.steps):empty('Añade tareas o proveedores para empezar.'))+
+      '<p class="sub">'+summary.complete+' de '+tasks.length+' tareas · '+summary.decided.length+' de '+summary.decisions.length+' decisiones</p>',
+      btn('Ver tareas','tab','Checklist'))+
+    story('Presupuesto','<div class="stat">'+euro(data.estimated)+'</div><p class="sub">Estimado'+(selectedScenario()?' · '+esc(selectedScenario().name):'')+
+      (data.missing?' · '+data.missing+' sin precio':'')+'</p><p>Margen <strong>'+euro(data.margin)+'</strong></p>',btn('Ver presupuesto','tab','Presupuesto'))+
+    story('Invitados','<div class="stat">'+confirmed+'</div><p class="sub">Confirmados de '+guests.length+' invitados</p>'+
+      '<p>'+guests.filter(g=>g.rsvp==='Pendiente').length+' por responder</p>',btn('Ver invitados','tab','Invitados'))+
+    '</div><div class="dashboard-detail">'+
+    story('Próximos pasos',actionList(upcoming.map(item=>'<li><div><strong>'+esc(item.name)+'</strong><small>'+esc(item.type)+(item.date && item.date<today?' · Vencida':'')+'</small></div><span>'+date(item.date)+(item.time?' · '+esc(item.time):'')+'</span></li>'),'Todavía no tienes tareas pendientes ni citas próximas.'),btn('Abrir agenda','tab','Agenda'))+
+    story('Por contratar',actionList(summary.pending.map(cat=>{
+      const provider = candidate(cat);
+      return '<li><div><strong>'+esc(provider.name)+'</strong><small>'+esc(cat)+'</small></div><span>'+esc(provider.state)+'</span></li>';
+    }),'No hay categorías investigadas pendientes de contratar.'),btn('Mis opciones','tab','Proveedores'))+
+    story('Actividad reciente',actionList((activity??[]).slice(0,6).map(item=>{
+      const verb = {add:'Añadido',edit:'Actualizado',remove:'Eliminado'}[item.operation];
+      return '<li><div><strong>'+esc(item.name)+'</strong><small>'+esc(item.response?'RSVP · '+item.response:verb+' · '+labels[item.kind])+'</small></div><span>'+
+        shortDateTime.format(new Date(item.created.replace(' ','T')+'Z'))+'</span></li>';
+    }),'Los cambios y las respuestas nuevos aparecerán aquí.'),'')+
+    '<section class="card story phase-card"><img src="/botanical.webp" alt="" width="192" height="128" loading="lazy"><h2>Avance por fase</h2>'+
+    phases.map(phase=>{const items=tasks.filter(t=>t.phase===phase);return progress(phase,items.filter(t=>t.done).length,items.length);}).join('')+
+    '<details><summary>Avance por categoría</summary>'+categories.map(cat=>{
       const items=tasks.filter(t=>t.category===cat);
-      const provider=suppliers.filter(s=>s.category===cat && s.state!=='Descartado').sort((a,b)=>states.indexOf(b.state)-states.indexOf(a.state))[0];
-      return progress(cat,items.filter(t=>t.done).length,items.length)+'<small>'+esc(provider?.state ?? 'Sin proveedor activo')+'</small>';
-    }).join('')+'</section></div><section class="panel"><h2>Cronología</h2>'+timeline()+
-    '</section><section class="panel"><h2>Invitados</h2><p>'+confirmed+' confirmados de '+list('guest').length+' registrados</p></section>';
+      return progress(cat,items.filter(t=>t.done).length,items.length)+'<small>'+esc(candidate(cat)?.state??'Sin proveedor activo')+'</small>';
+    }).join('')+'</details></section></div>';
 }
 const itemActions = (item,extra='') => '<div class="actions">'+extra+(writable()?(item.kind !== 'file'?btn('Editar','edit',item.id,item.kind):'')+btn('Eliminar','delete',item.id,item.kind):'')+'</div>';
 const add = (kind,label='Añadir '+labels[kind].toLowerCase(),id='') => writable()?btn(label,'new',id,kind,true):'';
@@ -170,16 +219,49 @@ function accessPage() {
     '</section><section class="panel"><h2>Invitaciones pendientes</h2>'+
     ((access?.invites ?? []).length ? table(['Correo','Permiso','Caduca','Acciones'],access.invites.map(i=>[esc(i.email),role[i.role],esc(new Date(i.expires).toLocaleDateString('es-ES')),btn('Anular enlace','revoke',i.email,'invite')])) : empty('No hay invitaciones pendientes.'))+'</section>';
 }
-const pages = {'Inicio':dashboard,'Checklist':checklist,'Agenda':agenda,'Proveedores':suppliers,'Presupuesto':budgetPage,'Invitados':guests,'Accesos':accessPage};
+function settings() {
+  return '<div class="toolbar"><h1>Ajustes</h1></div><section class="panel"><h2>Apariencia</h2>'+
+    '<p class="sub">'+(session.preview?'Puedes probar los cinco temas en esta vista.':'Tu tema es personal. Los cuatro temas adicionales pertenecen al plan Pro.')+'</p>'+
+    '<div class="theme-grid">'+themes.map(theme=>{
+      const enabled=session.availableThemes?.includes(theme.id);
+      const chosen=session.theme===theme.id;
+      return '<button type="button" class="theme-option" data-action="theme" data-id="'+theme.id+'" aria-pressed="'+chosen+'"'+(enabled?'':' disabled')+'>'+
+        '<span class="swatches" data-palette="'+theme.id+'" aria-hidden="true"><i></i><i></i><i></i><i></i></span>'+
+        '<strong>'+esc(theme.name)+'</strong><small>'+(chosen?'Activo · ':'')+(theme.pro?'Pro':'Gratuito')+'</small></button>';
+    }).join('')+'</div></section><section class="panel"><h2>Tu cuenta</h2>'+
+    '<p>'+esc(session.preview?'Sesión de prueba':session.email)+(current?' · '+role[current.role]:'')+'</p>'+
+    '<div class="actions">'+btn('Nueva boda','new','','wedding')+
+    (current?.role==='owner'?btn('Gestionar accesos','tab','Accesos'):'')+
+    btn('Cerrar sesión','logout')+'</div></section>';
+}
+const pages = {'Inicio':dashboard,'Checklist':checklist,'Agenda':agenda,'Proveedores':suppliers,'Presupuesto':budgetPage,'Invitados':guests,'Ajustes':settings,'Accesos':accessPage};
+const subpages = {'Organización':[['Checklist','Tareas'],['Agenda','Agenda y cronología']], 'Proveedores':[['Proveedores','Mis opciones y comparativas'],['Presupuesto','Presupuesto']], 'Ajustes':[['Ajustes','Preferencias'],['Accesos','Accesos']]};
+function renderNav(parent) {
+  if (!current) return '';
+  return '<nav class="main-nav" aria-label="Navegación principal">'+sections.map(([name,target,glyph])=>
+    '<button type="button" data-action="tab" data-id="'+target+'"'+(parent===name?' aria-current="page"':'')+
+    '><span class="nav-icon" aria-hidden="true">'+glyph+'</span><span>'+name+'</span></button>').join('')+'</nav>';
+}
+function renderSubnav(parent) {
+  if (!current || !subpages[parent]) return '';
+  const items = subpages[parent].filter(([key])=>key!=='Accesos'||current.role==='owner');
+  if (items.length<2) return '';
+  return '<nav class="subnav" aria-label="Secciones de '+parent+'">'+items.map(([key,label])=>
+    btn(label,'tab',key).replace('type="button"','type="button"'+(key===tab?' aria-current="page"':''))).join('')+'</nav>';
+}
 function render() {
+  document.documentElement.dataset.theme=session?.email ? session.theme??defaultTheme : defaultTheme;
+  document.querySelector('meta[name="theme-color"]').content=getComputedStyle(document.documentElement).getPropertyValue('--wash').trim();
   if (!session?.email) return auth();
   const invite = inviteToken ? '<section class="demo">Hay una invitación para esta cuenta. '+btn('Aceptar invitación','accept')+' '+btn('Descartar','discard')+'</section>' : '';
-  const nav = current ? '<nav aria-label="Secciones">'+tabs.filter(label=>label!=='Accesos'||current.role==='owner').map(label=>btn(label,'tab',label).replace('type="button"','type="button"'+(label===tab?' aria-current="page"':''))).join('')+'</nav>' : '';
-  root.innerHTML = '<div class="shell"><aside><p class="brand">Cuaderno de boda</p>'+
-    (weddings.length ? select('wedding','Boda activa',weddings.map(w=>[w.id,w.name]),current?.wedding.id):'')+
-    btn('Nueva boda','new','','wedding')+nav+'<div class="account"><small>'+esc(session.email)+(current?' · '+role[current.role]:'')+'</small> '+btn('Cerrar sesión','logout')+'</div></aside>'+
-    '<main id="main" tabindex="-1">'+invite+(current?.wedding.demo?'<p class="demo">Boda de ejemplo. Los nombres, importes y ubicación son ficticios.</p>':'')+
-    (current ? pages[tab]() : '<section class="hero"><h1>Empieza tu cuaderno</h1><p>Organiza la boda desde un espacio que puedes compartir con tu pareja.</p><div class="actions">'+btn('Crear boda','new','','wedding',true)+btn('Explorar datos de ejemplo','demo')+'</div></section>')+'</main></div>';
+  const parent = sectionOf[tab] ?? tab;
+  root.innerHTML = '<div class="shell'+(current?' has-nav':'')+'"><header class="topbar"><div class="topbar-inner">'+
+    '<button class="wordmark" type="button" data-action="tab" data-id="Inicio">Cuaderno <i>de</i> boda</button>'+
+    (weddings.length>1 ? select('wedding','Boda activa',weddings.map(w=>[w.id,w.name]),current?.wedding.id):'')+
+    renderNav(parent)+(current?'':btn('Ajustes','tab','Ajustes'))+'</div></header>'+
+    '<main id="main" tabindex="-1">'+invite+(current?.wedding.demo?'<p class="demo">Boda de ejemplo · todos los datos son ficticios</p>':'')+
+    renderSubnav(parent)+(current || tab==='Ajustes' ? pages[tab]() :
+      '<section class="hero"><div class="cover-copy"><h1>Empieza tu cuaderno</h1><p>Organiza la boda desde un espacio que puedes compartir con tu pareja.</p><div class="actions">'+btn('Crear boda','new','','wedding',true)+btn('Explorar datos de ejemplo','demo')+'</div></div></section>')+'</main></div>';
 }
 const numeric = ['limit','headcount','fixed','per','minimum','extras','vat','deposit','contract','capacity','amount'];
 function formField(kind,key,label,value) {
@@ -223,8 +305,8 @@ async function submit(form) {
   if (form.id==='auth-form') {
     if (mode==='setup' && setupToken) values.token = setupToken;
     if (mode==='register' && inviteToken) values.invite = inviteToken;
-    const registered = await api('/api/'+mode,'POST',values);
-    session = {...session,...registered};
+    await api('/api/'+mode,'POST',values);
+    session = await api('/api/session');
     if (mode==='setup' || setupToken) {setupToken=undefined;history.replaceState(null,'','/');}
     return load();
   }
@@ -274,6 +356,17 @@ document.addEventListener('submit', async event=>{
   finally {button.disabled=false;}
 });
 async function action({action,id,kind}) {
+  if (action==='preview') {
+    session=await api('/api/preview','POST',{});
+    return load();
+  }
+  if (action==='theme') {
+    Object.assign(session,await api('/api/preferences','PUT',{theme:id}));
+    render();
+    document.querySelector('[data-action="theme"][aria-pressed="true"]')?.focus();
+    flash('Tema aplicado: '+themeName(id));
+    return;
+  }
   if (action==='auth') return auth(id);
   if (action==='clear-setup') {setupToken=undefined;return setup();}
   if (action==='tab') {

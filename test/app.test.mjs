@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
 import { quote,budget } from '../public/model.js';
+import { planningSummary } from '../public/dashboard.js';
 
 test('mínimos, IVA, alternativas excluyentes y pagos históricos',()=>{
   const suppliers=[
@@ -20,6 +21,15 @@ test('mínimos, IVA, alternativas excluyentes y pagos históricos',()=>{
   assert.equal(quote(suppliers[3],80),null);
   const result=budget(suppliers,[{supplier:'p1',amount:1000},{supplier:'p2',amount:250}],{limit:20000,headcount:50},{headcount:80,choices:{Pazo:'p2',Catering:'c'}});
   assert.deepEqual(result,{estimated:1655000,committed:500000,paid:125000,pending:400000,margin:320000,missing:0});
+});
+
+test('el progreso no cambia al añadir otra alternativa de la misma categoría',()=>{
+  const tasks=[{done:true},{done:false}];
+  const suppliers=[{category:'Pazo',state:'Reservado'},{category:'Catering',state:'Contactado'}];
+  const before=planningSummary(tasks,suppliers);
+  assert.equal(before.percent,50);
+  assert.deepEqual(before.pending,['Pazo','Catering']);
+  assert.deepEqual(planningSummary(tasks,[...suppliers,{category:'Pazo',state:'Preseleccionado'}]),before);
 });
 
 test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async t=>{
@@ -82,6 +92,10 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   assert.equal((await request('/api/weddings','POST',{name:'Origen no permitido'},owner.cookie,'https://external.test')).status,403);
   const w=(await request('/api/weddings','POST',{name:'Privada',limit:8000},owner.cookie)).value.id;
   const scoped='/api/w/'+w;
+  assert.equal((await request('/api/preview','POST',{})).status,401);
+  assert.equal((await request('/api/preferences','PUT',{theme:'diary'},owner.cookie)).status,403);
+  assert.deepEqual((await request('/api/preferences','PUT',{theme:'journey'},owner.cookie)).value,
+    {theme:'journey',plan:'free',availableThemes:['journey']});
   const inviter=async(name,role)=>{
     const {value}=await request(scoped+'/access','POST',{email:email(name),role},owner.cookie);
     return new URLSearchParams(new URL(value.link).hash.slice(1)).get('invitation');
@@ -96,6 +110,12 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   assert.equal((await request('/api/accept','POST',{token:invite},reader)).status,200);
   assert.equal((await request('/api/accept','POST',{token:invite},reader)).status,403);
   assert.equal((await request(scoped,'GET',null,reader)).value.role,'viewer');
+  assert.equal((await request('/api/session','GET',null,reader)).value.theme,'journey');
+  const guest=(await request(scoped+'/guest','POST',{name:'Una invitada',rsvp:'Pendiente'},owner.cookie)).value.id;
+  await request(scoped+'/guest/'+guest,'PUT',{name:'Una invitada',rsvp:'Confirmado'},owner.cookie);
+  const activity=(await request(scoped,'GET',null,reader)).value.activity;
+  assert.equal(activity[0].response,'Confirmado');
+  assert.equal((await request(scoped,'GET',null,stranger)).status,404);
   assert.equal((await request(scoped,'PUT',{name:'Prohibido'},reader)).status,403);
   const editorInvite=await inviter('editor','editor');
   const editor=(await register('editor',{invite:editorInvite})).cookie;
@@ -121,6 +141,7 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   execFileSync(process.execPath,['backup.mjs',snapshot],{env:{...process.env,DB_PATH:dbPath}});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
   try {
+    assert.equal(restored.prepare('PRAGMA user_version').get().user_version,2);
     assert.equal(restored.prepare('SELECT count(*) AS n FROM weddings').get().n,2);
     assert.equal(restored.prepare("SELECT count(*) AS n FROM records WHERE kind='file'").get().n,1);
   } finally {restored.close();}

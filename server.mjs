@@ -3,13 +3,17 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { dirname } from 'node:path';
 import { categories, phases, states, committedStates, rsvp, fields, quote } from './public/model.js';
+import { defaultTheme, themes } from './public/themes.js';
 
 const port = Number(process.env.PORT ?? 3047);
 const origin = new URL(process.env.APP_ORIGIN ?? 'http://localhost:'+port).origin;
 const secure = origin.startsWith('https:');
 const production = process.env.NODE_ENV === 'production';
+const host = process.env.HOST ?? '127.0.0.1';
+const preview = !production && process.env.WEDDING_PREVIEW === '1' && !!process.env.DB_PATH &&
+  host === '127.0.0.1' && origin === 'http://127.0.0.1:'+port;
 if (production && !secure) throw new Error('Configura APP_ORIGIN con HTTPS.');
 process.umask(0o077);
 const dbPath = process.env.DB_PATH ?? 'data/wedding.sqlite';
@@ -27,7 +31,40 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,wedding TEXT NOT NULL REFERENCES weddings(id), kind TEXT NOT NULL,data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS records_scope ON records(wedding,kind);
   CREATE TABLE IF NOT EXISTS initial_access(id INTEGER PRIMARY KEY CHECK(id=1), hash TEXT NOT NULL, expires INTEGER NOT NULL);
-  ${schemaVersion === 0 ? 'PRAGMA user_version=1;' : ''}
+  CREATE TABLE IF NOT EXISTS preferences(user TEXT PRIMARY KEY REFERENCES users(id), theme TEXT NOT NULL DEFAULT 'journey', plan TEXT NOT NULL DEFAULT 'free');
+  CREATE TABLE IF NOT EXISTS activity(
+    id INTEGER PRIMARY KEY, wedding TEXT NOT NULL REFERENCES weddings(id), kind TEXT NOT NULL,
+    operation TEXT NOT NULL, name TEXT NOT NULL, response TEXT, created TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS activity_scope ON activity(wedding,id DESC);
+  CREATE TRIGGER IF NOT EXISTS activity_record_insert AFTER INSERT ON records
+    WHEN new.kind IN ('guest','supplier','task','event','payment','scenario','file')
+    BEGIN
+      INSERT INTO activity(wedding,kind,operation,name,response) VALUES
+      (new.wedding,new.kind,'add',json_extract(new.data,'$.name'),json_extract(new.data,'$.rsvp'));
+    END;
+  CREATE TRIGGER IF NOT EXISTS activity_record_update AFTER UPDATE OF data ON records WHEN new.data<>old.data
+    BEGIN
+      INSERT INTO activity(wedding,kind,operation,name,response) VALUES
+      (new.wedding,new.kind,'edit',json_extract(new.data,'$.name'),
+       CASE WHEN new.kind='guest' AND json_extract(new.data,'$.rsvp') IS NOT json_extract(old.data,'$.rsvp')
+         THEN json_extract(new.data,'$.rsvp') END);
+    END;
+  CREATE TRIGGER IF NOT EXISTS activity_record_delete AFTER DELETE ON records
+    BEGIN
+      INSERT INTO activity(wedding,kind,operation,name) VALUES (old.wedding,old.kind,'remove',json_extract(old.data,'$.name'));
+    END;
+  CREATE TRIGGER IF NOT EXISTS activity_wedding_update AFTER UPDATE OF data ON weddings WHEN new.data<>old.data
+    BEGIN
+      INSERT INTO activity(wedding,kind,operation,name) VALUES (new.id,'wedding','edit',json_extract(new.data,'$.name'));
+    END;
+  CREATE TRIGGER IF NOT EXISTS activity_retention AFTER INSERT ON activity
+    BEGIN
+      DELETE FROM activity WHERE wedding=new.wedding AND id <= (
+        SELECT id FROM activity WHERE wedding=new.wedding ORDER BY id DESC LIMIT 1 OFFSET 100
+      );
+    END;
+  ${schemaVersion < 2 ? 'PRAGMA user_version=2;' : ''}
   COMMIT;
 `);
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -136,6 +173,13 @@ function clearAlternatives(w,id) {
     run('UPDATE records SET data=? WHERE id=? AND wedding=?',JSON.stringify(scenario),entry.id,w);
   }
 }
+function accountPreferences(user) {
+  const stored = get('SELECT theme,plan FROM preferences WHERE user=?',user);
+  const plan = stored?.plan === 'pro' ? 'pro' : 'free';
+  const allowed = themes.filter(theme => !theme.pro || plan === 'pro' || preview);
+  const theme = allowed.some(item => item.id === stored?.theme) ? stored.theme : defaultTheme;
+  return {theme,plan,availableThemes:allowed.map(item => item.id)};
+}
 function example(w) {
   const p = add(w,'supplier',{name:'Pazo da Brétema · ficticio',category:'Pazo',state:'Presupuesto recibido',fixed:4200,vat:21,external:'Sí',compatible:'Catering Atlántico · ficticio',capacity:140});
   const alt = add(w,'supplier',{name:'Pazo da Fonte · ficticio',category:'Pazo',state:'Contactado',fixed:3900,vat:21,external:'Desconocido',capacity:90});
@@ -147,9 +191,31 @@ function example(w) {
   add(w,'task',{name:'Probar el menú',phase:'Preparativos',category:'Catering',done:false});
   add(w,'guest',{name:'Invitada de ejemplo',rsvp:'Confirmado'});
 }
+function previewWedding(res) {
+  const user = randomUUID();
+  const wedding = randomUUID();
+  const email = 'demo-'+user+'@example.invalid';
+  const dateFromNow = days => new Date(Date.now()+86400000*days).toISOString().slice(0,10);
+  tx(()=>{
+    run('INSERT INTO users VALUES(?,?,?,?)',user,email,random(),'!preview');
+    run('INSERT INTO weddings VALUES(?,?)',wedding,JSON.stringify({
+      name:'Clara y Mateo',place:'A Coruña',date:dateFromNow(248),limit:24000,headcount:100,demo:true
+    }));
+    run('INSERT INTO members VALUES(?,?,?)',wedding,user,'owner');
+    example(wedding);
+    add(wedding,'task',{name:'Preparar la lista de música',phase:'Preparativos',category:'Música',done:false,date:dateFromNow(14)});
+    add(wedding,'event',{name:'Visita al pazo',date:dateFromNow(9),time:'17:30',place:'A Coruña'});
+    add(wedding,'guest',{name:'Lucía · ejemplo',rsvp:'Confirmado'});
+    add(wedding,'guest',{name:'Dani · ejemplo',rsvp:'Pendiente'});
+    setSession(res,user,null);
+  });
+  return {email,preview:true,setupRequired:false,...accountPreferences(user)};
+}
 const staticFiles = {
   '/':['index.html','text/html; charset=utf-8'], '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'], '/model.js':['model.js','text/javascript; charset=utf-8'],
+  '/themes.js':['themes.js','text/javascript; charset=utf-8'], '/dashboard.js':['dashboard.js','text/javascript; charset=utf-8'],
+  '/editorial.webp':['editorial.webp','image/webp'], '/botanical.webp':['botanical.webp','image/webp'],
   '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/sw.js':['sw.js','text/javascript'],
   '/icon-192.png':['icon-192.png','image/png'], '/icon-512.png':['icon-512.png','image/png'], '/offline.html':['offline.html','text/html; charset=utf-8']
 };
@@ -189,7 +255,23 @@ async function handle(req,res) {
   if (write && req.headers.origin !== origin) fail(403,'Origen de solicitud inválido.');
   const user = userOf(req);
   const send = data => reply(res,200,data);
-  if (path === '/api/session' && method === 'GET') return send({email:user?.email, setupRequired:noAccounts()});
+  if (path === '/api/session' && method === 'GET') {
+    return send({email:user?.email,setupRequired:noAccounts(),...(preview?{preview:true}:{}),
+      ...(user?accountPreferences(user.id):{})});
+  }
+  if (preview && path === '/api/preview' && method === 'POST') {
+    if (user) return send({email:user.email,preview:true,setupRequired:false,...accountPreferences(user.id)});
+    throttle('preview',60,600000);
+    return send(previewWedding(res));
+  }
+  if (path === '/api/preferences' && method === 'PUT' && user) {
+    const {theme} = await body(req);
+    if (!userOf(req)) fail(401,'Tu sesión ha caducado.');
+    const account = accountPreferences(user.id);
+    if (!account.availableThemes.includes(theme)) fail(403,'Este tema requiere el plan Pro.');
+    run('INSERT INTO preferences(user,theme) VALUES(?,?) ON CONFLICT(user) DO UPDATE SET theme=excluded.theme',user.id,theme);
+    return send(accountPreferences(user.id));
+  }
   if (method === 'POST' && ['/api/register','/api/login','/api/setup'].includes(path)) {
     const client = production ? (req.headers['x-forwarded-for']?.split(',').at(-1)?.trim() || req.socket.remoteAddress) : req.socket.remoteAddress;
     throttle('ip:'+client,40,600000);
@@ -227,9 +309,10 @@ async function handle(req,res) {
         setSession(res,id,user);
       });
     } else {
-      const legacy = !!existing && !existing.password.startsWith('s2:');
+      const legacy = !!existing && /^[a-f0-9]{128}$/.test(existing.password);
+      const encoded = existing?.password.startsWith('s2:') ? existing.password.slice(3) : legacy ? existing.password : null;
       const key = await passwordKey(password,existing?.salt ?? 'invalid-account-salt',legacy);
-      if (!existing || !timingSafeEqual(key,Buffer.from(legacy ? existing.password : existing.password.slice(3),'hex'))) fail(401,'Correo o contraseña incorrectos.');
+      if (!encoded || !timingSafeEqual(key,Buffer.from(encoded,'hex'))) fail(401,'Correo o contraseña incorrectos.');
       tx(()=>setSession(res,existing.id,user));
     }
     return send({email,setupRequired:false});
@@ -278,7 +361,8 @@ async function handle(req,res) {
   if (write && member.role === 'viewer') fail(403,'Tienes acceso de lectura.');
   if (!kind && method === 'GET') {
     return send({wedding:unpack(get('SELECT * FROM weddings WHERE id=?',w)), role:member.role,
-      records:records(w).map(row=>({...unpack(row),kind:row.kind}))});
+      records:records(w).map(row=>({...unpack(row),kind:row.kind})),
+      activity:all('SELECT kind,operation,name,response,created FROM activity WHERE wedding=? ORDER BY id DESC LIMIT 12',w)});
   }
   if (!kind && method === 'PUT') {
     const data = validate('wedding',await scopedBody());
@@ -368,4 +452,4 @@ const server = http.createServer((req,res)=>{
   });
 });
 server.requestTimeout = 30000;
-server.listen(port,process.env.HOST ?? '127.0.0.1',()=>console.log('Wedding Planner '+server.address().port));
+server.listen(port,host,()=>console.log('Wedding Planner '+server.address().port));
