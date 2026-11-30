@@ -8,6 +8,7 @@ import { categories, phases, states, committedStates, rsvp, fields, quote, servi
 import { defaultTheme, themes } from './public/themes.js';
 import { guestConfig, guestPatch } from './guest-service.mjs';
 import { invitationSettings, invitationView, responseFor } from './invitation-service.mjs';
+import {saveRoom} from './room-service.mjs';
 
 const port = Number(process.env.PORT ?? 3047);
 const origin = new URL(process.env.APP_ORIGIN ?? 'http://localhost:'+port).origin;
@@ -227,6 +228,7 @@ function previewWedding(res) {
 const staticFiles = {
   '/':['index.html','text/html; charset=utf-8'], '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'], '/model.js':['model.js','text/javascript; charset=utf-8'],
+  '/room.js':['room.js','text/javascript; charset=utf-8'], '/room-data.js':['room-data.js','text/javascript; charset=utf-8'],
   '/invitation.js':['invitation.js','text/javascript; charset=utf-8'],
   '/guest-data.js':['guest-data.js','text/javascript; charset=utf-8'], '/guest-grid.js':['guest-grid.js','text/javascript; charset=utf-8'],
   '/themes.js':['themes.js','text/javascript; charset=utf-8'], '/dashboard.js':['dashboard.js','text/javascript; charset=utf-8'],
@@ -406,6 +408,35 @@ async function handle(req,res) {
     run('UPDATE weddings SET data=? WHERE id=?',JSON.stringify(data),w);
     return send({ok:true});
   }
+  if(kind==='room'){
+    const fallback={name:'Salón',items:[],assignments:[],reference:'',rev:0};
+    const guests=()=>all("SELECT id,data FROM records WHERE wedding=? AND kind='guest'",w).map(unpack);
+    if(method==='GET'){
+      const layout=setting(w,'room',fallback);
+      const existing=new Set(guests().map(guest=>guest.id));
+      layout.assignments=layout.assignments.filter(item=>existing.has(item.guest));
+      return send(layout);
+    }
+    if(method==='PUT'){
+      const input=await scopedBody();
+      return send(tx(()=>{
+        const old=setting(w,'room',fallback);
+        if(input.rev!==old.rev) fail(409,'El plano cambió en otra sesión. Vuelve a abrirlo antes de guardar.');
+        const people=guests();
+        const result={...saveRoom(input,people,check),rev:old.rev+1};
+        const assign=(layout,guest)=>layout.items.find(table=>table.id===layout.assignments.find(row=>row.guest===guest.id)?.table)?.name;
+        for(const person of people){
+          const before=assign(old,person),after=assign(result,person);
+          if(after===person.table||(!after&&(!before||before!==person.table))) continue;
+          if(after) person.table=after;else delete person.table;
+          const id=person.id;delete person.id;
+          run('UPDATE records SET data=? WHERE wedding=? AND id=?',JSON.stringify(person),w,id);
+        }
+        saveSetting(w,'room',result);
+        return result;
+      }));
+    }
+  }
   if(kind==='guest-invitations'){
     if(method==='GET') return send(all('SELECT guest,data,responded FROM guest_invites WHERE wedding=?',w).map(item=>({...item,data:JSON.parse(item.data)})));
     check(typeof id==='string'&&record(w,id,'guest'),'Invitado inexistente.');
@@ -527,7 +558,7 @@ const server = http.createServer((req,res)=>{
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('X-Content-Type-Options','nosniff');
   const publicCard=/^\/rsvp\/?(?:\?|$)/.test(req.url);
-  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"+(publicCard?"; img-src 'self' https:; media-src https:":""));
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"+(publicCard?"; img-src 'self' https:; media-src https:":"; img-src 'self' data:"));
   handle(req,res).catch(error=>{
     if (res.headersSent) return res.destroy();
     if (!error.status) console.error(error);

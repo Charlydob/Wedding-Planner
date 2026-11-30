@@ -1,0 +1,49 @@
+import {roomTypes,tableSummary} from './public/room-data.js';
+
+export function roomGeometry(raw,check,privateLabels=true){
+  check(Array.isArray(raw)&&raw.length<=250,'El plano admite hasta 250 elementos.');
+  const ids=new Set();
+  return raw.map((item,index)=>{
+    check(item&&typeof item==='object'&&Object.hasOwn(roomTypes,item.type)&&typeof item.id==='string'&&/^[a-f0-9-]{36}$/.test(item.id)&&!ids.has(item.id),'Elemento de plano inválido.');
+    ids.add(item.id);
+    const {id,type,x,y,width,height,angle}=item;
+    check([[x,0,1000],[y,0,650],[width,6,1000],[height,6,650],[angle,0,359]].every(([v,min,max])=>Number.isFinite(v)&&v>=min&&v<=max),'Medidas de plano inválidas.');
+    const name=privateLabels?item.name:roomTypes[type]+' '+(index+1);
+    check(typeof name==='string'&&name.trim()&&name.length<=80,'Nombre de elemento inválido.');
+    if(type==='table') check(Number.isInteger(item.capacity)&&item.capacity>=1&&item.capacity<=100&&['round','rectangle'].includes(item.shape),'Forma o capacidad inválida.');
+    return {id,type,x,y,width,height,angle,name,...(type==='table'?{capacity:item.capacity,shape:item.shape}:{})};
+  });
+}
+
+export function saveRoom(input,guests,check){
+  const items=roomGeometry(input.items,check);
+  check(typeof input.name==='string'&&input.name.trim()&&input.name.length<=100,'Indica el nombre de la sala.');
+  const image=input.reference??'';
+  check(typeof image==='string'&&image.length<=1450000&&(!image||/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image)),'Usa una imagen PNG, JPEG o WebP de hasta 1 MB.');
+  if(image){
+    const [prefix,base64]=image.split(',');
+    const bytes=Buffer.from(base64,'base64');
+    check(bytes.length<=1048576&&(
+      prefix.includes('png')&&bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))||
+      prefix.includes('jpeg')&&bytes.subarray(0,3).equals(Buffer.from('ffd8ff','hex'))||
+      prefix.includes('webp')&&bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP'),'Imagen de referencia inválida.');
+  }
+  const tables=items.filter(item=>item.type==='table');
+  const seen=new Set(),seats=new Set();
+  check(Array.isArray(input.assignments)&&input.assignments.length<=1500,'Demasiadas asignaciones.');
+  const assignments=input.assignments.map(row=>{
+    const table=tables.find(t=>t.id===row?.table);
+    const guest=guests.find(g=>g.id===row?.guest);
+    check(table&&guest&&!seen.has(guest.id),'Invitado duplicado o mesa inexistente.');
+    seen.add(guest.id);
+    const seat=row.seat??null;
+    const key=table.id+':'+seat;
+    if(seat!==null){
+      check(Number.isInteger(seat)&&seat>0&&seat<=table.capacity&&!seats.has(key),'Número de asiento no disponible.');
+      seats.add(key);
+    }
+    return {guest:guest.id,table:table.id,seat};
+  });
+  for(const table of tables) check(tableSummary(table,assignments,guests).used<=table.capacity,'La mesa '+table.name+' supera su capacidad.');
+  return {name:input.name.trim(),items,reference:image,assignments};
+}
