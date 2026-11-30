@@ -1,14 +1,12 @@
-import {categories, committedStates} from './model.js';
+import {serviceKey, supplierState, committedStates} from './model.js';
 
 export function planningSummary(tasks, suppliers) {
-  const decisions = categories.filter(category =>
-    suppliers.some(supplier => supplier.category === category && supplier.state !== 'Descartado')
-  );
+  const decisions = [...new Set(suppliers.filter(supplier=>supplierState(supplier)!=='Descartado').map(serviceKey))];
   const decided = decisions.filter(category => suppliers.some(supplier =>
-    supplier.category === category && committedStates.includes(supplier.state)
+    serviceKey(supplier) === category && committedStates.includes(supplierState(supplier))
   ));
   const contracted = decisions.filter(category => suppliers.some(supplier =>
-    supplier.category === category && ['Contratado','Pagado'].includes(supplier.state)
+    serviceKey(supplier) === category && ['Contratado','Pagado'].includes(supplierState(supplier))
   ));
   const complete = tasks.filter(task => task.done).length;
   const steps = tasks.length + decisions.length;

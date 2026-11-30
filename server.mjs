@@ -4,7 +4,7 @@ import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'no
 import { promisify } from 'node:util';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { categories, phases, states, committedStates, rsvp, fields, quote } from './public/model.js';
+import { categories, phases, states, committedStates, rsvp, fields, quote, serviceKey, supplierState, includedServices } from './public/model.js';
 import { defaultTheme, themes } from './public/themes.js';
 import { guestConfig, guestPatch } from './guest-service.mjs';
 
@@ -102,7 +102,7 @@ function validate(kind,input) {
     if (key === 'done') {data.done = value === true; continue;}
     if (value == null || value === '') continue;
     if (key === 'choices') {
-      check(typeof value === 'object' && !Array.isArray(value) && Object.entries(value).every(([cat,id])=>categories.includes(cat) && typeof id === 'string'),'Alternativas inválidas.');
+      check(typeof value === 'object' && !Array.isArray(value) && Object.entries(value).every(([cat,id])=>cat.length > 0 && cat.length <= 162 && typeof id === 'string'),'Alternativas inválidas.');
     } else if (numbers.has(key)) {
       check(typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= (key === 'vat' ? 100 : ['capacity','headcount'].includes(key) ? 100000 : 100000000),'Revisa los importes y cantidades.');
       check(value === Number(value.toFixed(['capacity','headcount'].includes(key) ? 0 : 2)),'Revisa los decimales.');
@@ -123,9 +123,13 @@ function validate(kind,input) {
   }
   if (data.time) check(/^([01]\d|2[0-3]):[0-5]\d$/.test(data.time),'Hora inválida.');
   if (kind === 'supplier') {
-    check(categories.includes(data.category) && states.includes(data.state),'Selecciona categoría y estado.');
+    check(data.category && data.category.length<=80 && (!data.service||data.service.length<=80) && states.includes(data.state),'Selecciona categoría y estado.');
+    for(const [key,values] of Object.entries({contactStage:['Pendiente','Contactado','Respuesta'],negotiationStage:['Pendiente','Comparando','Oferta recibida'],bookingStage:['Sin decisión','Reservado','Contratado','Descartado'],paymentStage:['Pendiente','Anticipo','Pagado']})) {
+      if(data[key]) check(values.includes(data[key]),'Estado inválido.');
+    }
+    if(data.includes) check(!includedServices(data).includes(serviceKey(data)),'Un paquete no puede incluir su propio servicio.');
     if (data.external) check(['Sí','No','Desconocido'].includes(data.external),'Indica si admite catering externo.');
-    if (committedStates.includes(data.state)) check(data.contract != null,'Indica el importe acordado con IVA, aunque sea 0.');
+    if (committedStates.includes(supplierState(data))) check(data.contract != null,'Indica el importe acordado con IVA, aunque sea 0.');
   }
   if (kind === 'task') check(phases.includes(data.phase) && categories.includes(data.category),'Selecciona fase y categoría.');
   if (kind === 'event') check(data.date,'La fecha es obligatoria.');
@@ -455,13 +459,13 @@ async function handle(req,res) {
       if (kind === 'scenario') {
         for (const [category,supplier] of Object.entries(data.choices ?? {})) {
           const entry = record(w,supplier,'supplier');
-          check(entry && unpack(entry).category === category && unpack(entry).state !== 'Descartado','La alternativa debe estar activa y pertenecer a su categoría.');
+          check(entry && serviceKey(unpack(entry)) === category && supplierState(unpack(entry)) !== 'Descartado','La alternativa debe estar activa y pertenecer a su categoría.');
         }
       }
       if (kind === 'supplier') {
-        if (id && (data.state === 'Descartado' || unpack(previous).category !== data.category)) clearAlternatives(w,id);
+        if (id && (supplierState(data) === 'Descartado' || serviceKey(unpack(previous)) !== serviceKey(data))) clearAlternatives(w,id);
         const list = all("SELECT id,data FROM records WHERE wedding=? AND kind='supplier'",w).map(unpack);
-        if (committedStates.includes(data.state)) check(!list.some(s=>s.id!==id && s.category===data.category && committedStates.includes(s.state)),'Ya existe un proveedor comprometido en esta categoría.');
+        if (committedStates.includes(supplierState(data))) check(!list.some(s=>s.id!==id && serviceKey(s)===serviceKey(data) && committedStates.includes(supplierState(s))),'Ya existe un compromiso para este servicio. Usa otro nombre de servicio si son complementarios.');
       }
       if (kind === 'file' && !id) check(get("SELECT COUNT(*) AS n FROM records WHERE wedding=? AND kind='file'",w).n < 50,'La boda admite hasta 50 adjuntos.');
       const key = id || add(w,kind,data);

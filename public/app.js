@@ -1,4 +1,4 @@
-import {categories, phases, states, committedStates, rsvp, fields, quote, budget} from './model.js';
+import {categories, phases, states, committedStates, rsvp, fields, quote, budget, serviceKey, supplierState} from './model.js';
 import {themes, defaultTheme} from './themes.js';
 import {guestGrid} from './guest-grid.js';
 import {calendarDay, daysUntil, planningSummary} from './dashboard.js';
@@ -16,12 +16,12 @@ if (invitation) history.replaceState(null,'','/');
 let inviteToken = invitation;
 let setupToken = new URLSearchParams(location.hash.slice(1)).get('activate');
 if (setupToken) history.replaceState(null,'','/setup');
-let session, weddings = [], current, access, scenario, tab = 'Inicio', category = '', noticeTimer;
+let session, weddings = [], current, access, scenario, tab = 'Inicio', category = '', reference = '', simulation = null, noticeTimer;
 const sections = [
   ['Organización','Checklist','▤'], ['Proveedores','Proveedores','◇'], ['Inicio','Inicio','⌂'],
   ['Invitados','Invitados','♧'], ['Ajustes','Ajustes','⚙']
 ];
-const sectionOf = {'Checklist':'Organización','Agenda':'Organización','Presupuesto':'Proveedores','Accesos':'Ajustes'};
+const sectionOf = {'Checklist':'Organización','Agenda':'Organización','Presupuesto':'Proveedores','Comparar':'Proveedores','Accesos':'Ajustes'};
 const themeName = id => themes.find(theme=>theme.id===id)?.name;
 const shortDateTime = new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Madrid'});
 const labels = {supplier:'Proveedor',task:'Tarea',guest:'Invitado',event:'Evento',payment:'Pago',scenario:'Escenario',file:'Adjunto',wedding:'Boda'};
@@ -98,6 +98,8 @@ function metrics(data) {
 }
 const selectedScenario = () => list('scenario').find(item=>item.id===scenario);
 const totals = item => budget(list('supplier'),list('payment'),current.wedding,item);
+const supplierCategories = () => [...new Set([...categories,...list('supplier').map(s=>s.category)])];
+const supplierGroups = () => [...new Set(list('supplier').map(serviceKey))].sort((a,b)=>a.localeCompare(b,'es'));
 function progress(label,done,total) {
   return '<div class="progress-row"><span>'+esc(label)+'</span><span>'+done+'/'+total+'</span><progress aria-label="'+esc(label)+'" value="'+done+'" max="'+Math.max(1,total)+'"></progress></div>';
 }
@@ -120,8 +122,8 @@ function dashboard() {
   const today = calendarDay();
   const days = daysUntil(wedding.date,today);
   const summary = planningSummary(tasks,suppliers);
-  const candidate = category => suppliers.filter(s=>s.category===category && s.state!=='Descartado')
-    .sort((first,second)=>states.indexOf(second.state)-states.indexOf(first.state))[0];
+  const candidate = category => suppliers.filter(s=>serviceKey(s)===category && supplierState(s)!=='Descartado')
+    .sort((first,second)=>states.indexOf(supplierState(second))-states.indexOf(supplierState(first)))[0];
   const upcoming = [
     ...tasks.filter(t=>!t.done).map(t=>({...t,type:'Tarea'})),
     ...list('event').filter(e=>e.date>=today).map(e=>({...e,type:'Cita'}))
@@ -146,7 +148,7 @@ function dashboard() {
     story('Próximos pasos',actionList(upcoming.map(item=>'<li><div><strong>'+esc(item.name)+'</strong><small>'+esc(item.type)+(item.date && item.date<today?' · Vencida':'')+'</small></div><span>'+date(item.date)+(item.time?' · '+esc(item.time):'')+'</span></li>'),'Todavía no tienes tareas pendientes ni citas próximas.'),btn('Abrir agenda','tab','Agenda'))+
     story('Por contratar',actionList(summary.pending.map(cat=>{
       const provider = candidate(cat);
-      return '<li><div><strong>'+esc(provider.name)+'</strong><small>'+esc(cat)+'</small></div><span>'+esc(provider.state)+'</span></li>';
+      return '<li><div><strong>'+esc(provider.name)+'</strong><small>'+esc(cat)+'</small></div><span>'+esc(supplierState(provider))+'</span></li>';
     }),'No hay categorías investigadas pendientes de contratar.'),btn('Mis opciones','tab','Proveedores'))+
     story('Actividad reciente',actionList((activity??[]).slice(0,6).map(item=>{
       const verb = {add:'Añadido',edit:'Actualizado',remove:'Eliminado'}[item.operation];
@@ -174,30 +176,42 @@ function suppliers() {
   const items = list('supplier').filter(s=>!category || s.category===category);
   const guests = selectedScenario()?.headcount ?? current.wedding.headcount ?? 0;
   const files = list('file');
-  return '<div class="toolbar"><h1>Proveedores</h1>'+add('supplier')+'</div>'+
-    select('category','Categoría',[['','Todas'],...pairs(categories)],category)+
-    (items.length ? '<section class="panel"><h2>Comparar ofertas</h2><p class="sub">Importes con IVA para '+guests+' invitados. Un guion indica que falta el precio.</p>'+
-      table(['Proveedor','Categoría','Estado','Total','Capacidad','Catering externo','Disponibilidad'],items.map(s=>[esc(s.name),esc(s.category),esc(s.state),euro(quote(s,guests)),esc(s.capacity ?? '—'),esc(s.external ?? '—'),esc(s.availability ?? '—')]))+'</section>'+
-      '<div class="grid">'+items.map(s=>'<article class="card"><span class="tag">'+esc(s.state)+'</span><h2>'+esc(s.name)+'</h2><p class="sub">'+esc(s.category)+'</p>'+
+  const comparing = tab==='Comparar';
+  const baseline = items.find(item=>item.id===reference);
+  const referenceCost = baseline ? quote(baseline,guests) : null;
+  return '<div class="toolbar"><h1>'+(comparing?'Comparar proveedores':'Mis opciones')+'</h1>'+add('supplier')+'</div>'+
+    select('category','Categoría',[['','Todas'],...pairs(supplierCategories())],category)+
+    (items.length ? (comparing?'<section class="panel"><h2>Comparar ofertas</h2>'+select('reference','Proveedor de referencia',[['','Sin referencia'],...items.map(s=>[s.id,s.name])],reference)+
+      '<p class="sub">Usa una referencia dentro del mismo servicio para ver la diferencia.</p>'+'<p class="sub">Importes con IVA para '+guests+' invitados. Un guion indica que falta el precio.</p>'+
+      table(['Proveedor','Servicio','Estado','Total',...(baseline?['Diferencia']:[]),'Capacidad','Catering externo','Disponibilidad'],items.map(s=>{
+        const cost=quote(s,guests);
+        const delta=referenceCost!=null&&cost!=null&&serviceKey(s)===serviceKey(baseline)?cost-referenceCost:null;
+        return [esc(s.name),esc(serviceKey(s)),esc(supplierState(s)),euro(cost),...(baseline?[(delta>0?'+':'')+euro(delta)]:[]),esc(s.capacity ?? '—'),esc(s.external ?? '—'),esc(s.availability ?? '—')];
+      }))+'</section>':
+      '<div class="grid">'+items.map(s=>'<article class="card"><span class="tag">'+esc(supplierState(s))+'</span><h2>'+esc(s.name)+'</h2><p class="sub">'+esc(s.category)+'</p>'+
         Object.entries(fields.supplier).filter(([key])=>!['name','state','category'].includes(key) && s[key]!=null).map(([key,label])=>'<p><strong>'+esc(label)+'</strong> · '+esc(key==='deadline'?date(s[key]):s[key])+'</p>').join('')+
         files.filter(f=>f.supplier===s.id).map(f=>'<div><a href="'+base()+'/file/'+f.id+'" download>'+esc(f.name)+'</a>'+itemActions(f)+'</div>').join('')+
-        itemActions(s,add('file','Adjuntar archivo',s.id))+'</article>').join('')+'</div>' : empty('Todavía no hay proveedores en esta categoría.'));
+        itemActions(s,add('file','Adjuntar archivo',s.id))+'</article>').join('')+'</div>') : empty('Todavía no hay proveedores en esta categoría.'));
 }
 function budgetPage() {
   const scenarios = list('scenario');
   const payments = list('payment');
   const active = selectedScenario();
-  const selected = cat => list('supplier').find(s=>s.category===cat&&committedStates.includes(s.state)) ?? list('supplier').find(s=>s.id===active?.choices?.[cat]);
+  const inputs = simulation===null ? active : {...active,headcount:simulation};
+  const contributions = list('guest').filter(g=>g.rsvp!=='No asiste').reduce((sum,g)=>sum+Math.round((g.contribution??0)*100),0);
+  const selected = cat => list('supplier').find(s=>s.category===cat&&committedStates.includes(supplierState(s))) ?? list('supplier').find(s=>s.id===active?.choices?.[cat]);
   const venue = selected('Pazo');
   const catering = selected('Catering');
-  const partySize = active?.headcount ?? current.wedding.headcount;
+  const partySize = inputs?.headcount ?? current.wedding.headcount;
   const warnings = [
     venue && catering && venue.external !== 'Sí' ? (venue.external === 'No' ? 'El pazo indica que no admite catering externo. Comprueba si el catering elegido es el propio del pazo.' : 'Falta confirmar si el pazo admite el catering elegido.') : '',
     venue?.capacity != null && partySize > venue.capacity ? 'El número estimado de invitados supera la capacidad del pazo.' : ''
   ].filter(Boolean);
   return '<h1>Presupuesto</h1><div class="toolbar">'+select('scenario','Escenario activo',[['','Solo compromisos'],...scenarios.map(s=>[s.id,s.name])],scenario)+add('scenario','Nuevo escenario')+'</div>'+
-    metrics(totals(selectedScenario()))+warnings.map(warning=>'<p class="demo">'+esc(warning)+'</p>').join('')+
-    '<section class="panel"><h2>Comparar escenarios</h2><p class="sub">Cada escenario incluye una alternativa por categoría. Los proveedores comprometidos tienen prioridad.</p>'+
+    '<label>Simular número de asistentes<input id="simulation" type="number" min="0" max="100000" value="'+esc(simulation??'')+'" placeholder="'+esc(partySize??'')+'"></label>'+
+    '<p>Aportaciones de invitados <strong>'+euro(contributions)+'</strong></p>'+
+    metrics(totals(inputs))+warnings.map(warning=>'<p class="demo">'+esc(warning)+'</p>').join('')+
+    '<section class="panel"><h2>Comparar escenarios</h2><p class="sub">Cada escenario incluye una alternativa por servicio. Los compromisos sustituyen a las alternativas y los servicios incluidos se descuentan de la estimación.</p>'+
     (scenarios.length ? table(['Escenario','Invitados','Estimado','Margen','Sin precio','Acciones'],scenarios.map(s=>{
       const value=totals(s);return [esc(s.name),esc(s.headcount ?? current.wedding.headcount ?? 0),euro(value.estimated),euro(value.margin),esc(value.missing),itemActions(s)];
     })) : empty('Crea un escenario para combinar las ofertas.'))+'</section>'+
@@ -243,8 +257,8 @@ function settings() {
     (current?.role==='owner'?btn('Gestionar accesos','tab','Accesos'):'')+
     btn('Cerrar sesión','logout')+'</div></section>';
 }
-const pages = {'Inicio':dashboard,'Checklist':checklist,'Agenda':agenda,'Proveedores':suppliers,'Presupuesto':budgetPage,'Invitados':guests,'Ajustes':settings,'Accesos':accessPage};
-const subpages = {'Organización':[['Checklist','Tareas'],['Agenda','Agenda y cronología']], 'Proveedores':[['Proveedores','Mis opciones y comparativas'],['Presupuesto','Presupuesto']], 'Ajustes':[['Ajustes','Preferencias'],['Accesos','Accesos']]};
+const pages = {'Inicio':dashboard,'Checklist':checklist,'Agenda':agenda,'Proveedores':suppliers,'Comparar':suppliers,'Presupuesto':budgetPage,'Invitados':guests,'Ajustes':settings,'Accesos':accessPage};
+const subpages = {'Organización':[['Checklist','Tareas'],['Agenda','Agenda y cronología']], 'Proveedores':[['Proveedores','Mis opciones'],['Comparar','Comparar'],['Presupuesto','Presupuesto']], 'Ajustes':[['Ajustes','Preferencias'],['Accesos','Accesos']]};
 function renderNav(parent) {
   if (!current) return '';
   return '<nav class="main-nav" aria-label="Navegación principal">'+sections.map(([name,target,glyph])=>
@@ -276,15 +290,18 @@ function render() {
 const numeric = ['limit','headcount','fixed','per','minimum','extras','vat','deposit','contract','capacity','amount'];
 function formField(kind,key,label,value) {
   const item = '<label>'+esc(label);
-  const defaults = {category:categories,state:states,phase:phases,rsvp,external:['Desconocido','Sí','No']};
+  const defaults = {category:supplierCategories(),state:states,phase:phases,rsvp,external:['Desconocido','Sí','No'],
+    contactStage:['','Pendiente','Contactado','Respuesta'],negotiationStage:['','Pendiente','Comparando','Oferta recibida'],
+    bookingStage:['','Sin decisión','Reservado','Contratado','Descartado'],paymentStage:['','Pendiente','Anticipo','Pagado']};
+  if (key==='category'&&kind==='supplier') return item+'<input name="category" list="supplier-categories" required value="'+esc(value)+'"><datalist id="supplier-categories">'+options(pairs(supplierCategories()))+'</datalist></label>';
   if (key==='done') return item+'<input type="checkbox" name="done"'+(value?' checked':'')+'></label>';
-  if (key==='choices') return categories.map(cat=>formField(kind,'choice:'+cat,cat,value?.[cat])).join('');
+  if (key==='choices') return supplierGroups().map(cat=>formField(kind,'choice:'+cat,cat,value?.[cat])).join('');
   if (key.startsWith('choice:') || key==='supplier' || defaults[key]) {
-    const entries = key.startsWith('choice:') ? [['','Sin alternativa'],...list('supplier').filter(s=>s.category===label && (s.state!=='Descartado'||s.id===value)).map(s=>[s.id,s.name])] :
+    const entries = key.startsWith('choice:') ? [['','Sin alternativa'],...list('supplier').filter(s=>serviceKey(s)===label && (supplierState(s)!=='Descartado'||s.id===value)).map(s=>[s.id,s.name])] :
       key==='supplier' ? [['','Selecciona proveedor'],...list('supplier').map(s=>[s.id,s.name])] : pairs(defaults[key]);
     return item+'<select name="'+esc(key)+'"'+(key==='supplier'?' required':'')+'>'+options(entries,value)+'</select></label>';
   }
-  if (['notes','conditions'].includes(key)) return item+'<textarea name="'+key+'" maxlength="4000">'+esc(value)+'</textarea></label>';
+  if (['notes','conditions','includes'].includes(key)) return item+'<textarea name="'+key+'" maxlength="4000">'+esc(value)+'</textarea></label>';
   const type = key==='content'?'file':numeric.includes(key)?'number':['date','deadline'].includes(key)?'date':key==='time'?'time':'text';
   const required = key==='name'||key==='amount'||key==='content'||key==='date'&&['event','payment'].includes(kind);
   return item+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'"'+(required?' required':'')+
@@ -425,8 +442,10 @@ document.addEventListener('click',async event=>{
 document.addEventListener('change',async event=>{
   const {id,value}=event.target;
   try {
-    if (id==='wedding') {tab='Inicio';category='';scenario='';await load(value);}
-    if (id==='scenario') {scenario=value;render();document.querySelector('#scenario').focus();}
+    if (id==='wedding') {tab='Inicio';category='';scenario='';reference='';simulation=null;await load(value);}
+    if (id==='reference') {reference=value;render();document.querySelector('#reference')?.focus();}
+    if (id==='simulation') {simulation=value===''?null:Math.max(0,Math.min(100000,Math.trunc(Number(value))));render();document.querySelector('#simulation')?.focus();}
+    if (id==='scenario') {scenario=value;simulation=null;render();document.querySelector('#scenario').focus();}
     if (id==='category') {category=value;render();document.querySelector('#category').focus();}
   } catch(error) {flash(error.message);}
 });
