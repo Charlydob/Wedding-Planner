@@ -147,7 +147,7 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   execFileSync(process.execPath,['backup.mjs',snapshot],{env:{...process.env,DB_PATH:dbPath}});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
   try {
-    assert.equal(restored.prepare('PRAGMA user_version').get().user_version,3);
+    assert.equal(restored.prepare('PRAGMA user_version').get().user_version,4);
     assert.equal(restored.prepare('SELECT count(*) AS n FROM weddings').get().n,2);
     assert.equal(restored.prepare("SELECT count(*) AS n FROM records WHERE kind='file'").get().n,1);
   } finally {restored.close();}

@@ -9,6 +9,8 @@ import { defaultTheme, themes } from './public/themes.js';
 import { guestConfig, guestPatch } from './guest-service.mjs';
 import { invitationSettings, invitationView, responseFor } from './invitation-service.mjs';
 import {saveRoom} from './room-service.mjs';
+import {catalogSeed,consulted} from './catalog-seed.mjs';
+import {contributionData,providerData,normalize,domainOf} from './catalog-service.mjs';
 
 const port = Number(process.env.PORT ?? 3047);
 const origin = new URL(process.env.APP_ORIGIN ?? 'http://localhost:'+port).origin;
@@ -34,6 +36,10 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,wedding TEXT NOT NULL REFERENCES weddings(id), kind TEXT NOT NULL,data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS records_scope ON records(wedding,kind);
   CREATE TABLE IF NOT EXISTS initial_access(id INTEGER PRIMARY KEY CHECK(id=1), hash TEXT NOT NULL, expires INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS catalog_entries(id TEXT PRIMARY KEY, owner TEXT REFERENCES users(id), data TEXT NOT NULL, status TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS catalog_posts(id TEXT PRIMARY KEY, provider TEXT NOT NULL REFERENCES catalog_entries(id),
+    author TEXT NOT NULL REFERENCES users(id), data TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS catalog_posts_provider ON catalog_posts(provider,status,created DESC);
   CREATE TABLE IF NOT EXISTS guest_invites(
     wedding TEXT REFERENCES weddings(id), guest TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
     hash TEXT UNIQUE NOT NULL, data TEXT NOT NULL, responded INTEGER NOT NULL DEFAULT 0
@@ -72,7 +78,7 @@ db.exec(`
         SELECT id FROM activity WHERE wedding=new.wedding ORDER BY id DESC LIMIT 1 OFFSET 100
       );
     END;
-  ${schemaVersion < 3 ? 'PRAGMA user_version=3;' : ''}
+  ${schemaVersion < 4 ? 'PRAGMA user_version=4;' : ''}
   COMMIT;
 `);
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -87,6 +93,10 @@ const get = (sql,...args) => db.prepare(sql).get(...args);
 const all = (sql,...args) => db.prepare(sql).all(...args);
 const run = (sql,...args) => db.prepare(sql).run(...args);
 const unpack = row => ({...JSON.parse(row.data),id:row.id});
+for(const item of catalogSeed) run('INSERT OR IGNORE INTO catalog_entries VALUES(?,NULL,?,?)',item.id,JSON.stringify({...item,consulted,confidence:'Fuente oficial'}),'published');
+const publicProviders = () => all("SELECT id,data FROM catalog_entries WHERE status='published' ORDER BY rowid DESC LIMIT 300").map(unpack);
+const publishedPosts = id => all("SELECT id,data,created FROM catalog_posts WHERE provider=? AND status='published' ORDER BY created DESC LIMIT 100",id)
+  .map(row=>({...unpack(row),created:row.created,confidence:'Aportación no verificada'}));
 const fail = (status,message) => { throw Object.assign(new Error(message),{status}); };
 const check = (condition,message) => {if (!condition) fail(400,message);};
 const tx = fn => {
@@ -228,6 +238,7 @@ function previewWedding(res) {
 const staticFiles = {
   '/':['index.html','text/html; charset=utf-8'], '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'], '/model.js':['model.js','text/javascript; charset=utf-8'],
+  '/catalog.js':['catalog.js','text/javascript; charset=utf-8'],
   '/room.js':['room.js','text/javascript; charset=utf-8'], '/room-data.js':['room-data.js','text/javascript; charset=utf-8'],
   '/invitation.js':['invitation.js','text/javascript; charset=utf-8'],
   '/guest-data.js':['guest-data.js','text/javascript; charset=utf-8'], '/guest-grid.js':['guest-grid.js','text/javascript; charset=utf-8'],
@@ -292,6 +303,12 @@ async function handle(req,res) {
       return {ok:true};
     }));
   }
+  if(path==='/api/catalog'&&method==='GET') return send(publicProviders());
+  const [, , catalogScope, provider, catalogAction]=path.split('/');
+  if(catalogScope==='catalog'&&provider&&catalogAction==='posts'&&method==='GET'){
+    if(!get("SELECT 1 FROM catalog_entries WHERE id=? AND status='published'",provider)) fail(404,'Proveedor no disponible.');
+    return send(publishedPosts(provider));
+  }
   if (path === '/api/session' && method === 'GET') {
     return send({email:user?.email,setupRequired:noAccounts(),...(preview?{preview:true}:{}),
       ...(user?accountPreferences(user.id):{})});
@@ -355,6 +372,38 @@ async function handle(req,res) {
     return send({email,setupRequired:false});
   }
   if (!user) fail(401,'Inicia sesión.');
+  if(catalogScope==='catalog'){
+    if(path==='/api/catalog'&&method==='POST'){
+      const input=await body(req);
+      check(userOf(req)&&input.consent===true,'Confirma que quieres publicar una ficha de proveedor.');
+      const data=providerData(input,check);
+      const old=publicProviders().find(item=>(normalize(item.name)===normalize(data.name)&&normalize(item.location)===normalize(data.location))||
+        (item.source&&data.source&&domainOf(item.source)===domainOf(data.source)));
+      if(old) fail(409,'Ya existe una ficha similar: '+old.name);
+      const id=randomUUID();
+      run('INSERT INTO catalog_entries VALUES(?,?,?,?)',id,user.id,JSON.stringify({...data,confidence:'Aportación no verificada'}),'published');
+      return send({id});
+    }
+    if(provider&&catalogAction==='posts'&&method==='POST'){
+      const input=await body(req);
+      check(userOf(req),'Tu sesión ha caducado.');
+      if(!get("SELECT 1 FROM catalog_entries WHERE id=? AND status='published'",provider)) fail(404,'Proveedor no disponible.');
+      const data=contributionData(input,check);
+      const id=randomUUID();
+      run('INSERT INTO catalog_posts VALUES(?,?,?,?,?,?)',id,provider,user.id,JSON.stringify(data),'published',new Date().toISOString());
+      return send({id});
+    }
+    if(path==='/api/catalog/mine'&&method==='GET') return send({
+      providers:all('SELECT id,data,status FROM catalog_entries WHERE owner=? ORDER BY rowid DESC LIMIT 100',user.id).map(row=>({...unpack(row),status:row.status})),
+      posts:all('SELECT id,data,status,provider FROM catalog_posts WHERE author=? ORDER BY rowid DESC LIMIT 200',user.id).map(row=>({...unpack(row),status:row.status,provider:row.provider}))
+    });
+    if(provider&&['post','provider'].includes(catalogAction)&&method==='DELETE'){
+      const result=catalogAction==='post'?run("UPDATE catalog_posts SET status='withdrawn' WHERE id=? AND author=?",provider,user.id):
+        run("UPDATE catalog_entries SET status='withdrawn' WHERE id=? AND owner=?",provider,user.id);
+      if(!result.changes) fail(404,'Aportación inexistente.');
+      return send({ok:true});
+    }
+  }
   if (path === '/api/logout' && method === 'POST') {
     run('DELETE FROM sessions WHERE hash=?',user.hash);
     res.setHeader('Set-Cookie',cookie('',0)); return send({ok:true});
@@ -541,6 +590,7 @@ async function handle(req,res) {
         }
       }
       if (kind === 'supplier') {
+        if(data.catalogId) check(get('SELECT 1 FROM catalog_entries WHERE id=?',data.catalogId),'Proveedor comunitario desconocido.');
         if (id && (supplierState(data) === 'Descartado' || serviceKey(unpack(previous)) !== serviceKey(data))) clearAlternatives(w,id);
         const list = all("SELECT id,data FROM records WHERE wedding=? AND kind='supplier'",w).map(unpack);
         if (committedStates.includes(supplierState(data))) check(!list.some(s=>s.id!==id && serviceKey(s)===serviceKey(data) && committedStates.includes(supplierState(s))),'Ya existe un compromiso para este servicio. Usa otro nombre de servicio si son complementarios.');

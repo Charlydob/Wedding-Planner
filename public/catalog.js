@@ -1,0 +1,124 @@
+const labels={experience:'Experiencia',quote:'Presupuesto comunicado',publicPrice:'Precio público orientativo',menu:'Menú',terms:'Condiciones',photo:'Fotografía propia',layout:'Plantilla de salón'};
+const money=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
+export async function bindCatalog({current,api,base,esc,flash,writable,load,prefill}){
+  const root=document.querySelector('#community-catalog');
+  let providers=[],mine={},active='',posts=[],stats=null;
+  const find=()=>providers.find(item=>item.id===active);
+  const names=()=>providers.map(item=>'<option value="'+esc(item.id)+'"'+(active===item.id?' selected':'')+'>'+esc(item.name)+' · '+esc(item.location)+'</option>').join('');
+  const categories=()=>[...new Set(providers.map(item=>item.category))];
+  const loadPosts=async()=>{
+    posts=active?await api('/api/catalog/'+active+'/posts'):[];
+    stats=null;
+  };
+  function draw(){
+    const currentProvider=find();
+    const existing=current.records.find(item=>item.kind==='supplier'&&item.catalogId===active);
+    root.innerHTML='<div class="toolbar"><label>Buscar proveedor<input type="search" id="catalog-search"></label>'+
+      '<label>Categoría<select id="catalog-category"><option value="">Todas</option>'+categories().map(cat=>'<option>'+esc(cat)+'</option>').join('')+'</select></label>'+
+      '<label>Proveedor<select id="catalog-choice"><option value="">Selecciona</option>'+names()+'</select></label></div>'+
+      '<div id="catalog-results"></div>'+
+      (currentProvider?'<section class="panel"><h2>'+esc(currentProvider.name)+'</h2><p>'+esc(currentProvider.location)+' · '+esc(currentProvider.category)+'</p>'+
+      '<p>'+esc(currentProvider.confidence)+(currentProvider.consulted?' · Consultada '+esc(currentProvider.consulted):'')+'</p>'+
+      (currentProvider.source?'<p><a href="'+esc(currentProvider.source)+'" target="_blank" rel="noopener noreferrer">Consultar fuente</a></p>':'')+
+      (writable&&!existing?'<button type="button" data-private class="primary">Guardar en mis opciones</button>':existing?'<p>Ya está guardado en esta boda.</p>':'')+
+      '<h3>Precios y aportaciones</h3><p class="sub">Consulta las ofertas con el proveedor. Los presupuestos privados y contratos de esta boda permanecen aparte.</p>'+
+      (stats?.count?'<p>'+stats.count+' cuentas distintas · Mediana '+money.format(stats.median)+' por persona · Estimación de aportaciones sin verificación documental.</p>':'')+
+      (posts.length?'<div class="grid">'+posts.map(post=>'<article class="card"><h3>'+esc(labels[post.type])+'</h3><p>'+esc(post.confidence)+'</p>'+
+        (typeof post.total==='number'?'<p><strong>'+money.format(post.total)+'</strong> '+(post.unit==='person'?'por persona':'total')+
+          (post.attendees?' · '+post.attendees+' asistentes':'')+(post.perPerson!=null&&post.unit!=='person'?' · '+money.format(post.perPerson)+' por persona':'')+' · '+esc(post.date)+'</p>':'')+
+        '<p class="preserve-lines">'+esc(post.text)+'</p>'+
+        (post.source?'<p><a href="'+esc(post.source)+'" target="_blank" rel="noopener noreferrer">'+(post.type==='photo'?'Abrir fotografía':'Abrir fuente')+'</a></p>':'')+
+        (writable&&post.type==='layout'?'<button type="button" data-use-layout="'+esc(post.id)+'">Usar plantilla en esta boda</button>':'')+
+        '</article>').join('')+'</div>':'<p>Esta ficha aún no tiene aportaciones publicadas.</p>')+
+      '<details '+(prefill?'open':'')+'><summary>Añadir aportación pública</summary><form id="catalog-post" class="form-grid">'+
+      '<label>Tipo<select name="type">'+Object.entries(labels).map(([key,label])=>'<option value="'+key+'"'+(prefill?.catalogId===active&&key==='quote'?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
+      '<label>Texto y servicios incluidos<textarea name="text" maxlength="2500"></textarea></label><label>Fuente HTTPS o foto propia<input name="source" type="url"></label>'+
+      '<div class="form-grid" data-quote-fields><label>Importe (€)<input name="total" type="number" step="0.01" min="0" value="'+esc(prefill?.fixed??'')+'"></label>'+
+      '<label>Unidad<select name="unit"><option value="total">Total</option><option value="person">Por persona</option></select></label><label>Asistentes<input name="attendees" type="number" min="1"></label>'+
+      '<label>Fecha del precio<input name="date" type="date"></label></div>'+
+      '<label data-layout-consent><input type="checkbox" name="authorized"> Puedo compartir este plano. Se enviará solo el dibujo, con nombres genéricos.</label>'+
+      '<label><input type="checkbox" name="consent" required> Quiero publicar esta aportación y he excluido datos privados.</label>'+
+      '<button class="primary" type="submit">Enviar aportación</button></form></details></section>':'')+
+      '<details class="panel"><summary>Dar de alta un proveedor</summary><form id="catalog-new" class="form-grid">'+
+      '<label>Nombre<input name="name" required></label><label>Ubicación<input name="location" required></label><label>Categoría<input name="category" value="Pazo" required></label>'+
+      '<label>Fuente HTTPS, si la hay<input type="url" name="source"></label><label><input type="checkbox" name="consent" required> Confirmo que estos datos son públicos.</label>'+
+      '<button type="submit" class="primary">Enviar ficha</button></form></details>'+
+      '<details class="panel"><summary>Mis aportaciones</summary><ul>'+[...(mine.providers??[]).map(item=>({...item,scope:'provider',label:item.name})),...(mine.posts??[]).map(item=>({...item,scope:'post',label:labels[item.type]}))]
+      .map(item=>'<li>'+esc(item.label)+' · '+esc(({published:'Publicada',pending:'Pendiente de revisión',withdrawn:'Retirada',rejected:'Rechazada'})[item.status]??item.status)+
+      (item.status!=='withdrawn'?' <button type="button" data-withdraw="'+esc(item.id)+'" data-scope="'+item.scope+'">Retirar</button>':'')+'</li>').join('')+'</ul></details>';
+    filter();configurePost();
+  }
+  function configurePost(){
+    const form=root.querySelector('#catalog-post');
+    if(!form) return;
+    const type=form.elements.type.value;
+    form.querySelector('[data-quote-fields]').hidden=!['quote','publicPrice'].includes(type);
+    form.querySelector('[data-layout-consent]').hidden=type!=='layout';
+  }
+  function filter(){
+    const q=root.querySelector('#catalog-search').value.toLocaleLowerCase('es');
+    const cat=root.querySelector('#catalog-category').value;
+    const items=providers.filter(item=>(!cat||item.category===cat)&&(item.name+' '+item.location).toLocaleLowerCase('es').includes(q));
+    root.querySelector('#catalog-results').innerHTML='<div class="actions">'+items.slice(0,24).map(item=>
+      '<button type="button" data-provider="'+esc(item.id)+'">'+esc(item.name)+'</button>').join('')+'</div>'+(items.length?'':'<p>Sin coincidencias.</p>');
+  }
+  async function refresh(){
+    [providers,mine]=await Promise.all([api('/api/catalog'),api('/api/catalog/mine')]);
+    if(!root.isConnected) return;
+    if(!find()) active='';
+    await loadPosts();draw();
+  }
+  async function select(id){active=id;await loadPosts();if(root.isConnected) draw();}
+  root.addEventListener('input',event=>{if(event.target.id==='catalog-search') filter();});
+  root.addEventListener('change',event=>{
+    if(event.target.id==='catalog-category') filter();
+    if(event.target.id==='catalog-choice') select(event.target.value).catch(error=>flash(error.message));
+    if(event.target.name==='type') configurePost();
+  });
+  root.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const button=event.submitter;
+    button.disabled=true;
+    const values=Object.fromEntries(new FormData(event.target));
+    try{
+      if(event.target.id==='catalog-new'){
+        const response=await api('/api/catalog','POST',{...values,consent:values.consent==='on'});
+        active=response.id;
+        flash('Ficha enviada.');
+      }else{
+        const data={...values,consent:values.consent==='on',authorized:values.authorized==='on',
+          total:Number(values.total),attendees:values.attendees?Number(values.attendees):null};
+        if(data.type==='layout') data.items=(await api(base+'/room')).items;
+        await api('/api/catalog/'+active+'/posts','POST',data);
+        prefill=null;
+        flash('Aportación enviada.');
+      }
+      await refresh();
+    }catch(error){flash(error.message);}
+    finally{button.disabled=false;}
+  });
+  root.addEventListener('click',async event=>{
+    const button=event.target.closest('button');
+    if(!button) return;
+    try{
+      if(button.dataset.provider){prefill=null;await select(button.dataset.provider);}
+      if(button.matches('[data-private]')){
+        const provider=find();
+        await api(base+'/supplier','POST',{name:provider.name,category:provider.category,location:provider.location,source:provider.source,state:'Pendiente',catalogId:provider.id});
+        await load();flash('Proveedor guardado en la boda.');
+      }
+      if(button.dataset.withdraw&&confirm('¿Retirar esta aportación del catálogo?')){
+        await api('/api/catalog/'+button.dataset.withdraw+'/'+button.dataset.scope,'DELETE');
+        await refresh();
+      }
+      if(button.dataset.useLayout&&confirm('¿Sustituir el plano y las asignaciones por esta plantilla?')){
+        const layout=await api(base+'/room');
+        const post=posts.find(item=>item.id===button.dataset.useLayout);
+        await api(base+'/room','PUT',{name:'Plantilla de '+find().name,items:post.items,assignments:[],rev:layout.rev});
+        flash('Plantilla importada. La encontrarás en Organización → Plano y mesas.');
+      }
+    }catch(error){flash(error.message);}
+  });
+  if(prefill?.catalogId) active=prefill.catalogId;
+  await refresh();
+}

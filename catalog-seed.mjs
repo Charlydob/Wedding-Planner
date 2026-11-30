@@ -1,0 +1,7 @@
+export const consulted='2026-11-30';
+export const catalogSeed=[
+  {id:'vilaboa',name:'Pazo de Vilaboa',category:'Pazo',location:'Culleredo',source:'https://www.pazodevilaboa.es/bodas/'},
+  {id:'santa-cruz-mondoi',name:'Pazo de Santa Cruz de Mondoi',category:'Pazo',location:'Mondoi, Oza-Cesuras',source:'https://pazodesantacruz.com/tu-boda/'},
+  {id:'a-mar-eventos',name:'A Mar Eventos',category:'Pazo',location:'Monte de San Pedro, A Coruña',source:'https://amareventos.com/'},
+  {id:'do-tambre',name:'Pazo do Tambre',category:'Pazo',location:'Serra de Outes, Outes',source:'https://pazodotambre.es/contacto/'}
+];

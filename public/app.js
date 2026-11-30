@@ -3,6 +3,7 @@ import {themes, defaultTheme} from './themes.js';
 import {guestGrid} from './guest-grid.js';
 import {bindInvitations,publicRsvp} from './invitation.js';
 import {bindRoom} from './room.js';
+import {bindCatalog} from './catalog.js';
 import {calendarDay, daysUntil, planningSummary} from './dashboard.js';
 
 const root = document.querySelector('#root');
@@ -18,12 +19,12 @@ if (invitation) history.replaceState(null,'','/');
 let inviteToken = invitation;
 let setupToken = new URLSearchParams(location.hash.slice(1)).get('activate');
 if (setupToken) history.replaceState(null,'','/setup');
-let session, weddings = [], current, access, scenario, tab = 'Inicio', category = '', reference = '', simulation = null, noticeTimer;
+let session, weddings = [], current, access, scenario, tab = 'Inicio', category = '', reference = '', simulation = null, catalogDraft = null, noticeTimer;
 const sections = [
   ['Organización','Checklist','▤'], ['Proveedores','Proveedores','◇'], ['Inicio','Inicio','⌂'],
   ['Invitados','Invitados','♧'], ['Ajustes','Ajustes','⚙']
 ];
-const sectionOf = {'Checklist':'Organización','Agenda':'Organización','Mesas':'Organización','Presupuesto':'Proveedores','Comparar':'Proveedores','Invitaciones':'Invitados','Accesos':'Ajustes'};
+const sectionOf = {'Checklist':'Organización','Agenda':'Organización','Mesas':'Organización','Presupuesto':'Proveedores','Comparar':'Proveedores','Explorar':'Proveedores','Invitaciones':'Invitados','Accesos':'Ajustes'};
 const themeName = id => themes.find(theme=>theme.id===id)?.name;
 const shortDateTime = new Intl.DateTimeFormat('es-ES',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Madrid'});
 const labels = {supplier:'Proveedor',task:'Tarea',guest:'Invitado',event:'Evento',payment:'Pago',scenario:'Escenario',file:'Adjunto',wedding:'Boda'};
@@ -191,9 +192,9 @@ function suppliers() {
         return [esc(s.name),esc(serviceKey(s)),esc(supplierState(s)),euro(cost),...(baseline?[(delta>0?'+':'')+euro(delta)]:[]),esc(s.capacity ?? '—'),esc(s.external ?? '—'),esc(s.availability ?? '—')];
       }))+'</section>':
       '<div class="grid">'+items.map(s=>'<article class="card"><span class="tag">'+esc(supplierState(s))+'</span><h2>'+esc(s.name)+'</h2><p class="sub">'+esc(s.category)+'</p>'+
-        Object.entries(fields.supplier).filter(([key])=>!['name','state','category'].includes(key) && s[key]!=null).map(([key,label])=>'<p><strong>'+esc(label)+'</strong> · '+esc(key==='deadline'?date(s[key]):s[key])+'</p>').join('')+
+        Object.entries(fields.supplier).filter(([key])=>!['name','state','category','catalogId'].includes(key) && s[key]!=null).map(([key,label])=>'<p><strong>'+esc(label)+'</strong> · '+esc(key==='deadline'?date(s[key]):s[key])+'</p>').join('')+
         files.filter(f=>f.supplier===s.id).map(f=>'<div><a href="'+base()+'/file/'+f.id+'" download>'+esc(f.name)+'</a>'+itemActions(f)+'</div>').join('')+
-        itemActions(s,add('file','Adjuntar archivo',s.id))+'</article>').join('')+'</div>') : empty('Todavía no hay proveedores en esta categoría.'));
+        itemActions(s,add('file','Adjuntar archivo',s.id)+(s.catalogId&&writable()?btn('Compartir presupuesto','share-quote',s.id):''))+'</article>').join('')+'</div>') : empty('Todavía no hay proveedores en esta categoría.'));
 }
 function budgetPage() {
   const scenarios = list('scenario');
@@ -259,8 +260,8 @@ function settings() {
     (current?.role==='owner'?btn('Gestionar accesos','tab','Accesos'):'')+
     btn('Cerrar sesión','logout')+'</div></section>';
 }
-const pages = {'Inicio':dashboard,'Checklist':checklist,'Agenda':agenda,'Mesas':()=>'<h1>Distribución de mesas</h1><div id="room-editor" aria-live="polite"></div>','Proveedores':suppliers,'Comparar':suppliers,'Presupuesto':budgetPage,'Invitados':guests,'Invitaciones':()=>'<h1>Invitaciones</h1><div id="invitation-editor"></div>','Ajustes':settings,'Accesos':accessPage};
-const subpages = {'Organización':[['Checklist','Tareas'],['Agenda','Agenda y cronología'],['Mesas','Plano y mesas']], 'Proveedores':[['Proveedores','Mis opciones'],['Comparar','Comparar'],['Presupuesto','Presupuesto']], 'Invitados':[['Invitados','Lista de invitados'],['Invitaciones','Invitaciones y respuestas']], 'Ajustes':[['Ajustes','Preferencias'],['Accesos','Accesos']]};
+const pages = {'Inicio':dashboard,'Checklist':checklist,'Agenda':agenda,'Mesas':()=>'<h1>Distribución de mesas</h1><div id="room-editor" aria-live="polite"></div>','Proveedores':suppliers,'Comparar':suppliers,'Explorar':()=>'<h1>Explorar proveedores</h1><div id="community-catalog"></div>','Presupuesto':budgetPage,'Invitados':guests,'Invitaciones':()=>'<h1>Invitaciones</h1><div id="invitation-editor"></div>','Ajustes':settings,'Accesos':accessPage};
+const subpages = {'Organización':[['Checklist','Tareas'],['Agenda','Agenda y cronología'],['Mesas','Plano y mesas']], 'Proveedores':[['Explorar','Explorar'],['Proveedores','Mis opciones'],['Comparar','Comparar'],['Presupuesto','Presupuesto']], 'Invitados':[['Invitados','Lista de invitados'],['Invitaciones','Invitaciones y respuestas']], 'Ajustes':[['Ajustes','Preferencias'],['Accesos','Accesos']]};
 function renderNav(parent) {
   if (!current) return '';
   return '<nav class="main-nav" aria-label="Navegación principal">'+sections.map(([name,target,glyph])=>
@@ -288,6 +289,7 @@ function render() {
     renderSubnav(parent)+(current || tab==='Ajustes' ? pages[tab]() :
       '<section class="hero"><div class="cover-copy"><h1>Empieza tu cuaderno</h1><p>Organiza la boda desde un espacio que puedes compartir con tu pareja.</p><div class="actions">'+btn('Crear boda','new','','wedding',true)+btn('Explorar datos de ejemplo','demo')+'</div></div></section>')+'</main></div>';
   if(current&&tab==='Invitados') guestGrid({current,esc,api,base:base(),flash,writable:writable()});
+  if(current&&tab==='Explorar') bindCatalog({current,api,base:base(),flash,esc,writable:writable(),load,prefill:catalogDraft}).catch(error=>flash(error.message));
   if(current&&tab==='Mesas') bindRoom({current,api,base:base(),flash,esc,writable:writable()}).catch(error=>flash(error.message));
   if(current&&tab==='Invitaciones') bindInvitations({current,api,base:base(),flash,writable:writable(),pro:session.availableThemes?.length>1,load});
 }
@@ -298,6 +300,7 @@ function formField(kind,key,label,value) {
     contactStage:['','Pendiente','Contactado','Respuesta'],negotiationStage:['','Pendiente','Comparando','Oferta recibida'],
     bookingStage:['','Sin decisión','Reservado','Contratado','Descartado'],paymentStage:['','Pendiente','Anticipo','Pagado']};
   if (key==='category'&&kind==='supplier') return item+'<input name="category" list="supplier-categories" required value="'+esc(value)+'"><datalist id="supplier-categories">'+options(pairs(supplierCategories()))+'</datalist></label>';
+  if (key==='catalogId') return '<input type="hidden" name="catalogId" value="'+esc(value)+'">';
   if (key==='done') return item+'<input type="checkbox" name="done"'+(value?' checked':'')+'></label>';
   if (key==='choices') return supplierGroups().map(cat=>formField(kind,'choice:'+cat,cat,value?.[cat])).join('');
   if (key.startsWith('choice:') || key==='supplier' || defaults[key]) {
@@ -400,7 +403,12 @@ async function action({action,id,kind}) {
   }
   if (action==='auth') return auth(id);
   if (action==='clear-setup') {setupToken=undefined;return setup();}
+  if(action==='share-quote'){
+    catalogDraft=list('supplier').find(item=>item.id===id);
+    tab='Explorar';render();return;
+  }
   if (action==='tab') {
+    catalogDraft=null;
     tab=id;
     if (tab==='Accesos') access=await api(base()+'/access');
     render(); document.querySelector('#main').focus(); return;

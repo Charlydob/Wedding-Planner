@@ -6,5 +6,7 @@
 !guest-service.mjs
 !invitation-service.mjs
 !room-service.mjs
+!catalog-service.mjs
+!catalog-seed.mjs
 !public/
 !public/**
