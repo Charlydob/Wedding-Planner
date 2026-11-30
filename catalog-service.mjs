@@ -28,11 +28,14 @@ export function median(values){
   return sorted.length%2?sorted[mid]:Math.round((sorted[mid-1]+sorted[mid])*50)/100;
 }
 export function communityFlags(data,{recent=[],submissionCount=0,reference=null}={}){
-  const text=[data.name,data.location,data.text].filter(Boolean).join(' ');
+  const text=[data.name,data.location,data.category,data.text].filter(Boolean).join(' ');
+  const search=(text+' '+(data.source??'')).replace(/%25/gi,'%').replace(/%2f/gi,'/').replace(/%23/gi,'#').replace(/%3d/gi,'=');
   const flags=[];
-  if (/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:\+?\d[\s().-]*){9,}\b|#(?:activate|invitation)=|\/rsvp\/*(?:#|%23)/i.test(text+' '+(data.source??''))) flags.push('Posibles datos privados');
+  if (/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:\+?\d[\s().-]*){9,}\b|#(?:activate|invitation|signup|reset|verify)=|\/rsvp\/*#/i.test(search)) flags.push('Posibles datos privados');
   if (/(.)\1{10}|(?:https?:\/\/[^\s]+[\s\S]*?){3}/i.test(text)||submissionCount>=6) flags.push('Posible spam o frecuencia alta');
-  if (recent.some(item=>JSON.stringify(item)===JSON.stringify(data))) flags.push('Posible duplicado');
+  if (recent.some(item=>item.type===data.type&&normalize(item.text)===normalize(data.text)&&item.source===data.source&&item.total===data.total&&item.attendees===data.attendees&&item.unit===data.unit&&item.date===data.date)) flags.push('Posible duplicado');
+  if (data.source&&['bit.ly','tinyurl.com','t.co'].includes(domainOf(data.source))) flags.push('Enlace acortado');
+  if(data.type==='quote'&&data.perPerson&&(data.perPerson<1||data.perPerson>2000)) flags.push('Precio por persona atípico');
   if (reference>0&&data.perPerson&&(data.perPerson<reference/4||data.perPerson>reference*4)) flags.push('Precio fuera del rango orientativo');
   return flags;
 }

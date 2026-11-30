@@ -1,11 +1,21 @@
-import {roomTypes,normalizeAngle,toLocal,clamp,tableSummary} from './room-data.js';
+import {roomTypes,normalizeAngle,toLocal,clamp,tableSummary,weddingRoster} from './room-data.js';
 import {exportCsv} from './guest-data.js';
+export {weddingAttendance} from './room-data.js';
 
 export async function bindRoom({current,api,base,esc,flash,writable}) {
   const root=document.querySelector('#room-editor');
   const guests=current.records.filter(record=>record.kind==='guest');
-  const getLayout=()=>api(base+'/room');
+  const roster=weddingRoster(guests);
+  let collection=await api(base+'/rooms');
+  let layoutId=collection.active;
+  const getLayout=()=>api(base+'/room/'+layoutId);
   const layout=await getLayout();
+  async function selectLayout(id){
+    layoutId=id;
+    Object.assign(layout,await getLayout());
+    selected='';root.querySelector('#room-name').value=layout.name;
+    drawSelector();image();panels();
+  }
   if(!root.isConnected) return;
   let selected='',drag=null,background=null;
   const defaults={table:[120,100],wall:[240,12],door:[74,14],chair:[35,35],dance:[180,145],stage:[190,80]};
@@ -15,7 +25,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     x,y,width:defaults[type][0],height:defaults[type][1],angle:0,...(type==='table'?{shape:'round',capacity:8}:{})});
   const tables=()=>layout.items.filter(item=>item.type==='table');
   const currentItem=()=>layout.items.find(item=>item.id===selected);
-  root.innerHTML='<div class="panel"><div class="toolbar"><label>Nombre de sala<input id="room-name" value="'+esc(layout.name)+'" '+(writable?'':'readonly')+'></label>'+
+  root.innerHTML='<div class="panel"><div class="room-variants"></div><div class="toolbar"><label>Nombre de sala<input id="room-name" value="'+esc(layout.name)+'" '+(writable?'':'readonly')+'></label>'+
     '<div class="actions">'+(writable?'<button type="button" class="primary" data-save>Guardar plano</button>':'')+
     '<button type="button" data-picture>Exportar plano PNG</button><button type="button" data-catering>Exportar CSV para catering</button></div></div>'+
     (writable?'<div class="actions"><label>Plantilla<select id="room-template"><option value="">Selecciona</option><option value="banquet">Banquete redondo</option><option value="imperial">Mesas imperiales</option>'+
@@ -27,6 +37,12 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     '<section class="card"><h2>Mesas y asignaciones</h2><div class="room-seats"></div></section></div>';
   const canvas=root.querySelector('canvas'),paint=canvas.getContext('2d');
   const place=root.querySelector('.room-properties'),seating=root.querySelector('.room-seats');
+  function drawSelector(){
+    root.querySelector('.room-variants').innerHTML='<label>Sala y distribución<select id="room-variant">'+options(collection.plans.map(p=>[p.id,p.room+' · '+p.name+(collection.activePlans.includes(p.id)?' · Activa':'')]),layoutId,'Selecciona')+'</select></label>'+
+      (writable?'<div class="form-grid"><label>Sala<input id="variant-room" maxlength="100"></label><label>Nombre de distribución<input id="variant-name" maxlength="100"></label><div class="actions">'+
+      '<button type="button" data-variant="create">Crear distribución</button><button type="button" data-variant="copy">Duplicar actual</button>'+
+      (!collection.activePlans.includes(layoutId)?'<button type="button" data-variant="activate">Activar</button><button type="button" data-variant="delete">Eliminar distribución</button>':'')+'</div></div>':'');
+  }
   function draw(){
     paint.fillStyle='#fcf8ef';paint.fillRect(0,0,1000,650);
     if(background?.complete&&background.naturalWidth) {
@@ -69,7 +85,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       (item.type==='table'?'<label>Forma<select data-prop="shape">'+options([['round','Redonda'],['rectangle','Rectangular']],item.shape,'Elegir')+'</select></label>':'')+
       '</div><button type="button" data-delete-item>Eliminar elemento</button>');
     const assigned=new Set(layout.assignments.map(row=>row.guest));
-    const remaining=guests.filter(guest=>!assigned.has(guest.id));
+    const remaining=roster.filter(guest=>!assigned.has(guest.id));
     seating.innerHTML='<p>'+remaining.length+' invitados sin asignar</p>'+
       (writable?'<div class="form-grid"><label>Invitado<select id="seat-guest">'+options(remaining.map(g=>[g.id,g.name]),'','Selecciona')+'</select></label>'+
       '<label>Mesa<select id="seat-table">'+options(tables().map(g=>[g.id,g.name]),item?.type==='table'?item.id:'','Selecciona')+'</select></label>'+
@@ -111,6 +127,10 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
   root.addEventListener('change',async event=>{
     const input=event.target;
     try{
+      if(input.id==='room-variant'&&input.value&&input.value!==layoutId){
+        if(!writable||confirm('Cambiar de distribución descarta las ediciones sin guardar. ¿Continuar?')) await selectLayout(input.value);
+        else input.value=layoutId;
+      }
       if(input.id==='room-item'){selected=input.value;panels();draw();}
       if(input.id==='room-name') layout.name=input.value;
       if(input.dataset.prop&&currentItem()){
@@ -133,6 +153,13 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     if(!button) return;
     try{
       const field=id=>root.querySelector('#'+id)?.value;
+      if(button.dataset.variant){
+        const action=button.dataset.variant;
+        if(action==='delete'&&!confirm('¿Eliminar la distribución seleccionada?')) return;
+        if(action==='activate'&&!confirm('¿Usar esta distribución guardada para las mesas de invitados?')) return;
+        collection=await api(base+'/rooms','POST',{action,id:layoutId,name:field('variant-name'),room:field('variant-room')});
+        await selectLayout(collection.created??(action==='delete'?collection.active:layoutId));return;
+      }
       if(button.dataset.type){const item=create(button.dataset.type,450+layout.items.length%8*12,260+layout.items.length%8*12);layout.items.push(item);selected=item.id;}
       if(button.matches('[data-template]')){
         const template=field('room-template');
@@ -147,7 +174,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       }
       if(button.matches('[data-clear-image]')){layout.reference='';image();}
       if(button.matches('[data-assign]')){
-        const guest=guests.find(g=>g.id===field('seat-guest'));
+        const guest=roster.find(g=>g.id===field('seat-guest'));
         const table=tables().find(t=>t.id===field('seat-table'));
         if(!guest||!table) throw Error('Selecciona invitado y mesa.');
         const seat=field('seat-number')?Number(field('seat-number')):null;
@@ -159,12 +186,12 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       if(button.dataset.unassign) layout.assignments=layout.assignments.filter(row=>row.guest!==button.dataset.unassign);
       if(button.matches('[data-save]')){
         button.disabled=true;
-        try{Object.assign(layout,await api(base+'/room','PUT',layout));flash('Plano guardado.');}finally{button.disabled=false;}
+        try{Object.assign(layout,await api(base+'/room/'+layoutId,'PUT',layout));flash('Plano guardado.');}finally{button.disabled=false;}
       }
       if(button.matches('[data-picture]')) download(canvas.toDataURL('image/png'),'plano-boda.png');
       if(button.matches('[data-catering]')){
         const rows=tables().flatMap(table=>tableSummary(table,layout.assignments,guests).occupants.flatMap(({guest,seat})=>
-          [guest,...guest.party??[]].map((person,index)=>({table:table.name,seat:index?'':seat,name:person.name||'Acompañante de '+guest.name,menu:person.menu,allergies:person.allergies}))));
+          [{table:table.name,seat,name:guest.name,menu:guest.menu,allergies:guest.allergies}]));
         const columns=[['table','Mesa'],['seat','Asiento'],['name','Nombre'],['menu','Menú'],['allergies','Alergias']].map(([id,label])=>({id,label}));
         const url=URL.createObjectURL(new Blob([exportCsv(columns,rows)],{type:'text/csv;charset=utf-8'}));
         download(url,'catering-privado.csv');setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -172,5 +199,5 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       panels();draw();
     }catch(error){flash(error.message);}
   });
-  image();panels();
+  drawSelector();image();panels();
 }

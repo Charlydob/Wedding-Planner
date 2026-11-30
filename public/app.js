@@ -1,8 +1,9 @@
-import {categories, phases, states, committedStates, rsvp, fields, quote, budget, serviceKey, supplierState} from './model.js';
+import {categories, phases, states, committedStates, rsvp, fields, quote, budget, serviceKey, supplierState, venueWarnings} from './model.js';
 import {themes, defaultTheme} from './themes.js';
 import {guestGrid} from './guest-grid.js';
 import {bindInvitations,publicRsvp} from './invitation.js';
-import {bindRoom} from './room.js';
+import {bindRoom,weddingAttendance} from './room.js';
+import {accountPage} from './account.js';
 import {bindCatalog,publicCatalog} from './catalog.js';
 import {calendarDay, daysUntil, planningSummary} from './dashboard.js';
 
@@ -71,13 +72,14 @@ function auth(mode='login') {
     '<label>Correo<input name="email" type="email" spellcheck="false" autocomplete="email" maxlength="254" required></label>'+
     '<label>Contraseña<input name="password" type="password" autocomplete="'+(signup?'new-password':'current-password')+'" minlength="12" maxlength="128" required></label>'+
     '<p class="error" role="alert"></p><div class="actions"><button class="primary">'+(signup?'Crear cuenta':'Entrar')+'</button>'+
-    (inviteToken?btn(signup?'Ya tengo cuenta':'Crear cuenta','auth',signup?'login':'register'):'')+'</div></form></main>';
+    (inviteToken?btn(signup?'Ya tengo cuenta':'Crear cuenta','auth',signup?'login':'register'):'')+'</div></form>'+
+    (session?.mail&&!inviteToken?'<div class="actions"><a href="/cuenta?modo=signup">Crear cuenta por correo</a><a href="/cuenta?modo=reset">Recuperar contraseña</a></div>':'')+'</main>';
 }
 function previewGate() {
   root.innerHTML = '<main id="main" class="auth panel"><p class="kicker">Vista de prueba V2</p><h1>Cuaderno de boda</h1>'+
     '<p>Explora el nuevo diseño con una boda ficticia. Los cambios de esta sesión se guardan únicamente en esta vista.</p>'+
     '<img class="preview-photo" src="/editorial.webp" alt="" width="960" height="640">'+
-    btn('Abrir boda de ejemplo','preview','','',true)+'</main>';
+    btn('Abrir boda de ejemplo','preview','','',true)+' <a href="/cuenta?modo=signup">Probar alta por correo</a> <a href="/cuenta?modo=reset">Probar recuperación</a></main>';
 }
 function setup() {
   if (location.pathname !== '/setup') history.replaceState(null,'','/setup');
@@ -100,7 +102,8 @@ function metrics(data) {
     (data.missing ? '<p class="demo">Alternativas seleccionadas sin precio: '+data.missing+'. El total es parcial.</p>' : '');
 }
 const selectedScenario = () => list('scenario').find(item=>item.id===scenario);
-const totals = item => budget(list('supplier'),list('payment'),current.wedding,item);
+const budgetWedding = () => current.wedding.fromRsvp?{...current.wedding,headcount:weddingAttendance(list('guest'))}:current.wedding;
+const totals = item => budget(list('supplier'),list('payment'),budgetWedding(),item);
 const supplierCategories = () => [...new Set([...categories,...list('supplier').map(s=>s.category)])];
 const supplierGroups = () => [...new Set(list('supplier').map(serviceKey))].sort((a,b)=>a.localeCompare(b,'es'));
 function progress(label,done,total) {
@@ -120,7 +123,7 @@ function dashboard() {
   const tasks = list('task');
   const suppliers = list('supplier');
   const guests = list('guest');
-  const confirmed = guests.filter(g=>g.rsvp==='Confirmado').length;
+  const confirmed = weddingAttendance(guests);
   const data = totals(selectedScenario());
   const today = calendarDay();
   const days = daysUntil(wedding.date,today);
@@ -145,7 +148,7 @@ function dashboard() {
       btn('Ver tareas','tab','Checklist'))+
     story('Presupuesto','<div class="stat">'+euro(data.estimated)+'</div><p class="sub">Estimado'+(selectedScenario()?' · '+esc(selectedScenario().name):'')+
       (data.missing?' · '+data.missing+' sin precio':'')+'</p><p>Margen <strong>'+euro(data.margin)+'</strong></p>',btn('Ver presupuesto','tab','Presupuesto'))+
-    story('Invitados','<div class="stat">'+confirmed+'</div><p class="sub">Confirmados de '+guests.length+' invitados</p>'+
+    story('Invitados','<div class="stat">'+confirmed+'</div><p class="sub">Personas confirmadas · '+guests.length+' invitaciones</p>'+
       '<p>'+guests.filter(g=>g.rsvp==='Pendiente').length+' por responder</p>',btn('Ver invitados','tab','Invitados'))+
     '</div><div class="dashboard-detail">'+
     story('Próximos pasos',actionList(upcoming.map(item=>'<li><div><strong>'+esc(item.name)+'</strong><small>'+esc(item.type)+(item.date && item.date<today?' · Vencida':'')+'</small></div><span>'+date(item.date)+(item.time?' · '+esc(item.time):'')+'</span></li>'),'Todavía no tienes tareas pendientes ni citas próximas.'),btn('Abrir agenda','tab','Agenda'))+
@@ -177,7 +180,7 @@ function checklist() {
 }
 function suppliers() {
   const items = list('supplier').filter(s=>!category || s.category===category);
-  const guests = selectedScenario()?.headcount ?? current.wedding.headcount ?? null;
+  const guests = selectedScenario()?.headcount ?? budgetWedding().headcount ?? null;
   const files = list('file');
   const comparing = tab==='Comparar';
   const baseline = items.find(item=>item.id===reference);
@@ -201,22 +204,20 @@ function budgetPage() {
   const payments = list('payment');
   const active = selectedScenario();
   const inputs = simulation===null ? active : {...active,headcount:simulation};
-  const contributions = list('guest').filter(g=>g.rsvp!=='No asiste').reduce((sum,g)=>sum+Math.round((g.contribution??0)*100),0);
+  const contributions = list('guest').reduce((sum,g)=>sum+Math.round((g.contribution??0)*100),0);
   const selected = cat => list('supplier').find(s=>s.category===cat&&committedStates.includes(supplierState(s))) ?? list('supplier').find(s=>s.id===active?.choices?.[cat]);
   const venue = selected('Pazo');
   const catering = selected('Catering');
-  const partySize = inputs?.headcount ?? current.wedding.headcount;
-  const warnings = [
-    venue && catering && venue.external !== 'Sí' ? (venue.external === 'No' ? 'El pazo indica que no admite catering externo. Comprueba si el catering elegido es el propio del pazo.' : 'Falta confirmar si el pazo admite el catering elegido.') : '',
-    venue?.capacity != null && partySize > venue.capacity ? 'El número estimado de invitados supera la capacidad del pazo.' : ''
-  ].filter(Boolean);
+  const partySize = inputs?.headcount ?? budgetWedding().headcount;
+  const warnings = venueWarnings(venue,catering,partySize);
   return '<h1>Presupuesto</h1><div class="toolbar">'+select('scenario','Escenario activo',[['','Solo compromisos'],...scenarios.map(s=>[s.id,s.name])],scenario)+add('scenario','Nuevo escenario')+'</div>'+
     '<label>Simular número de asistentes<input id="simulation" type="number" min="0" max="100000" value="'+esc(simulation??'')+'" placeholder="'+esc(partySize??'')+'"></label>'+
+    '<p>Personas confirmadas (incluye acompañantes) <strong>'+weddingAttendance(list('guest'))+'</strong></p>'+
     '<p>Aportaciones de invitados <strong>'+euro(contributions)+'</strong></p>'+
     metrics(totals(inputs))+warnings.map(warning=>'<p class="demo">'+esc(warning)+'</p>').join('')+
     '<section class="panel"><h2>Comparar escenarios</h2><p class="sub">Cada escenario incluye una alternativa por servicio. Los compromisos sustituyen a las alternativas y los servicios incluidos se descuentan de la estimación.</p>'+
     (scenarios.length ? table(['Escenario','Invitados','Estimado','Margen','Sin precio','Acciones'],scenarios.map(s=>{
-      const value=totals(s);return [esc(s.name),esc(s.headcount ?? current.wedding.headcount ?? '—'),euro(value.estimated),euro(value.margin),esc(value.missing),itemActions(s)];
+      const value=totals(s);return [esc(s.name),esc(s.headcount ?? budgetWedding().headcount ?? '—'),euro(value.estimated),euro(value.margin),esc(value.missing),itemActions(s)];
     })) : empty('Crea un escenario para combinar las ofertas.'))+'</section>'+
     '<section class="panel"><div class="toolbar"><h2>Pagos registrados</h2>'+add('payment','Registrar pago')+'</div>'+
     (payments.length ? table(['Fecha','Proveedor','Concepto','Importe','Acciones'],payments.map(p=>[date(p.date),esc(list('supplier').find(s=>s.id===p.supplier)?.name),esc(p.name)+(p.notes?' · '+esc(p.notes):''),euro(Math.round(p.amount*100)),itemActions(p)])) : empty('Todavía no se han registrado pagos.'))+'</section>';
@@ -257,6 +258,7 @@ function settings() {
     }).join('')+'</div></section><section class="panel"><h2>Tu cuenta</h2>'+
     '<p>'+esc(session.preview?'Sesión de prueba':session.email)+(current?' · '+role[current.role]:'')+'</p>'+
     '<p>Plan '+(session.plan==='pro'?'Pro':'Gratis')+(session.preview?' · Previsualización Pro habilitada':'')+'</p>'+
+    (session.mail&&!session.emailVerified?'<p><a href="/cuenta?modo=verify">Verificar correo para recuperar la cuenta</a></p>':'')+
     '<div class="actions">'+btn('Nueva boda','new','','wedding')+
     (current?.role==='owner'?btn('Gestionar accesos','tab','Accesos'):'')+
     btn('Cerrar sesión','logout')+'</div></section>';
@@ -302,7 +304,7 @@ function formField(kind,key,label,value) {
     bookingStage:['','Sin decisión','Reservado','Contratado','Descartado'],paymentStage:['','Pendiente','Anticipo','Pagado']};
   if (key==='category'&&kind==='supplier') return item+'<input name="category" list="supplier-categories" required value="'+esc(value)+'"><datalist id="supplier-categories">'+options(pairs(supplierCategories()))+'</datalist></label>';
   if (key==='catalogId') return '<input type="hidden" name="catalogId" value="'+esc(value)+'">';
-  if (key==='done') return item+'<input type="checkbox" name="done"'+(value?' checked':'')+'></label>';
+  if (key==='done'||key==='fromRsvp') return item+'<input type="checkbox" name="'+key+'"'+(value?' checked':'')+'></label>';
   if (key==='choices') return supplierGroups().map(cat=>formField(kind,'choice:'+cat,cat,value?.[cat])).join('');
   if (key.startsWith('choice:') || key==='supplier' || defaults[key]) {
     const entries = key.startsWith('choice:') ? [['','Sin alternativa'],...list('supplier').filter(s=>serviceKey(s)===label && (supplierState(s)!=='Descartado'||s.id===value)).map(s=>[s.id,s.name])] :
@@ -358,6 +360,7 @@ async function submit(form) {
   else {
     for (const key of numeric) if (key in values) values[key] = values[key]==='' ? null : Number(values[key]);
     if (kind==='task') values.done = values.done==='on';
+    if (kind==='wedding') values.fromRsvp = values.fromRsvp==='on';
     if (kind==='scenario') values.choices = Object.fromEntries(Object.entries(values).filter(([key,value])=>key.startsWith('choice:') && value).map(([key,value])=>[key.slice(7),value]));
     if (kind==='file') {
       values.name = values.content.name;
@@ -464,6 +467,7 @@ document.addEventListener('change',async event=>{
 });
 try {
   if (/^\/rsvp\/*$/.test(location.pathname)) await publicRsvp(root,api);
+  else if (/^\/cuenta\/*$/.test(location.pathname)) accountPage(root,api,esc);
   else if (/^\/catalogo\/*$/.test(location.pathname)) await publicCatalog(root,api,esc);
   else {
     session=await api('/api/session');

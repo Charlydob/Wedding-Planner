@@ -110,7 +110,7 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   assert.equal((await request('/api/preview','POST',{})).status,401);
   assert.equal((await request('/api/preferences','PUT',{theme:'diary'},owner.cookie)).status,403);
   assert.deepEqual((await request('/api/preferences','PUT',{theme:'journey'},owner.cookie)).value,
-    {theme:'journey',plan:'free',availableThemes:['journey'],features:{premiumThemes:false,premiumInvitations:false}});
+    {theme:'journey',plan:'free',availableThemes:['journey'],features:{premiumThemes:false,premiumInvitations:false,advancedLayouts:false,videoUploads:false}});
   const inviter=async(name,role)=>{
     const {value}=await request(scoped+'/access','POST',{email:email(name),role},owner.cookie);
     return new URLSearchParams(new URL(value.link).hash.slice(1)).get('invitation');
@@ -137,13 +137,21 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   const activity=(await request(scoped,'GET',null,reader)).value.activity;
   assert.equal(activity[0].response,'Confirmado');
   await request(scoped+'/guest-columns','PUT',{columns:[{id:'menu',options:['Arroz','Pasta'],hidden:false}]},owner.cookie);
-  const inviteResponse=await request(scoped+'/guest-invitations/'+guest,'POST',{fields:['menu','allergies'],required:['menu'],max:1,editable:false,requireNames:true},owner.cookie);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXY8AAAAASUVORK5CYII=','base64');
+  const uploaded=await fetch(address+scoped+'/invitation-media',{method:'POST',headers:{origin,cookie:owner.cookie,'Content-Type':'image/png'},body:png});
+  assert.equal(uploaded.status,200);
+  const media=(await uploaded.json()).id;
+  assert.equal((await request(scoped+'/invitation-media/'+media,'GET',null,stranger)).status,404);
+  const inviteResponse=await request(scoped+'/guest-invitations/'+guest,'POST',{photoId:media,fields:['menu','allergies'],required:['menu'],max:1,editable:false,requireNames:true},owner.cookie);
   assert.equal(inviteResponse.status,200);
   const rsvpToken=new URL(inviteResponse.value.link).hash.slice(1);
   const view=await request('/api/rsvp/view','POST',{token:rsvpToken});
   assert.deepEqual(view.value.columns.find(col=>col.id==='menu').options,['Arroz','Pasta']);
   assert.equal(view.value.wedding.limit,undefined);
   assert.equal(view.value.guest,undefined);
+  assert.equal((await request('/api/rsvp/media','POST',{token:rsvpToken,kind:'videoId'})).status,404);
+  const photo=await fetch(address+'/api/rsvp/media',{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify({token:rsvpToken,kind:'photoId'})});
+  assert.deepEqual(Buffer.from(await photo.arrayBuffer()),png);
   const reply={token:rsvpToken,state:'Confirmado',values:{menu:'Arroz'},companions:[{name:'Alex',menu:'Pasta',allergies:'Lácteos'}]};
   assert.equal((await request('/api/rsvp/respond','POST',{...reply,values:{name:'No autorizado'} })).status,400);
   assert.equal((await request('/api/rsvp/respond','POST',reply)).status,200);
@@ -157,11 +165,24 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   assert.equal((await request(scoped+'/room','PUT',room,reader)).status,403);
   assert.equal((await request(scoped+'/room','PUT',room,owner.cookie)).status,200);
   assert.equal((await request(scoped+'/room','PUT',room,owner.cookie)).status,409);
+  const alternate=(await request(scoped+'/rooms','POST',{action:'create',name:'Otra distribución',room:'Terraza'},owner.cookie)).value.created;
+  const companion=guest+':1';
+  const secondLayout={...room,rev:0,individual:true,assignments:[{guest:companion,table:table.id,seat:2}]};
+  assert.equal((await request(scoped+'/room/'+alternate,'PUT',secondLayout,owner.cookie)).status,200);
+  assert.equal((await request(scoped+'/rooms','POST',{action:'activate',id:alternate},owner.cookie)).status,400);
+  const original=(await request(scoped+'/room/original','GET',null,owner.cookie)).value;
+  original.assignments=original.assignments.filter(row=>row.guest===guest);
+  assert.equal((await request(scoped+'/room/original','PUT',original,owner.cookie)).status,200);
+  const active=await request(scoped+'/rooms','POST',{action:'activate',id:alternate},owner.cookie);
+  assert.equal(active.value.activePlans.length,2);
+  assert.equal((await request(scoped,'GET',null,owner.cookie)).value.records.find(row=>row.id===guest).seating.length,2);
   const catalog=await request('/api/catalog');
   assert.ok(catalog.value.some(item=>item.id==='vilaboa'&&item.source));
   const post=await request('/api/catalog/vilaboa/posts','POST',{type:'quote',total:1000,attendees:50,unit:'total',date:'2026-11-30',consent:true},owner.cookie);
-  assert.equal(post.status,200);
+  assert.equal(post.value.status,'pending');
   assert.equal((await request('/api/catalog/vilaboa/posts')).value.length,0);
+  const official=await request('/api/catalog/spinoff-photo/posts');
+  assert.equal(official.value[0].total,1800);
   assert.equal((await request('/api/catalog/moderation','GET',null,owner.cookie)).status,403);
   assert.equal((await request(scoped,'GET',null,stranger)).status,404);
   assert.equal((await request(scoped,'PUT',{name:'Prohibido'},reader)).status,403);
@@ -189,7 +210,7 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   execFileSync(process.execPath,['backup.mjs',snapshot],{env:{...process.env,DB_PATH:dbPath}});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
   try {
-    assert.equal(restored.prepare('PRAGMA user_version').get().user_version,4);
+    assert.equal(restored.prepare('PRAGMA user_version').get().user_version,5);
     assert.equal(restored.prepare('SELECT count(*) AS n FROM weddings').get().n,2);
     assert.equal(restored.prepare("SELECT count(*) AS n FROM records WHERE kind='file'").get().n,1);
   } finally {restored.close();}
@@ -198,4 +219,8 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   const login=await request('/api/login','POST',{email:owner.value.email,password});
   assert.equal(login.status,200);
   assert.equal((await request(scoped,'GET',null,login.cookie)).status,200);
+  execFileSync(process.execPath,['plan-admin.mjs',owner.value.email,'pro'],{env:{...process.env,DB_PATH:dbPath},stdio:'pipe'});
+  const pro=(await request('/api/session','GET',null,login.cookie)).value;
+  assert.equal(pro.plan,'pro');
+  assert.equal(pro.features.videoUploads,true);
 });

@@ -30,7 +30,7 @@ export function guestPatch(input, before, config, check) {
     const valid = {
       text:()=>typeof value==='string'&&value.length<=4000,
       date:()=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!isNaN(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value,
-      number:()=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1000000&&(!['age','companions'].includes(key)||Number.isInteger(value)),
+      number:()=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1000000&&(!['age','companions'].includes(key)||Number.isInteger(value))&&(key!=='companions'||value<=30),
       boolean:()=>typeof value==='boolean',
       choice:()=>typeof value==='string'&&column.options?.includes(value),
       multiple:()=>Array.isArray(value)&&value.length<=60&&value.every(item=>column.options?.includes(item)||(Array.isArray(before[key])&&before[key].includes(item)))

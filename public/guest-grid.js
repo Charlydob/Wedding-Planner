@@ -42,7 +42,8 @@ export function guestGrid(ctx) {
     grid.innerHTML='<table><thead><tr>'+(writable?'<th><input type="checkbox" data-select-all aria-label="Seleccionar filas visibles"></th>':'')+
       shown.map(col=>'<th>'+esc(col.label)+'</th>').join('')+(writable?'<th>Eliminar</th>':'')+'</tr></thead><tbody>'+
       filtered.map(row=>'<tr data-index="'+rows.indexOf(row)+'"'+(row.reviewPending?' class="needs-review"':'')+'>'+(writable?'<td><input type="checkbox" data-select aria-label="Seleccionar '+esc(row.name||'fila vacía')+'"'+(chosen.has(row)?' checked':'')+'></td>':'')+
-        shown.map(col=>'<td data-label="'+esc(col.label)+'">'+field(col,row[col.id])+(col.id==='name'&&row.reviewPending?'<small>RSVP por revisar</small>':'')+'</td>').join('')+(writable?'<td><button type="button" data-remove aria-label="Eliminar '+esc(row.name||'fila vacía')+'">×</button></td>':'')+'</tr>').join('')+
+        shown.map(col=>'<td data-label="'+esc(col.label)+'">'+field(col,row[col.id])+(col.id==='name'&&row.reviewPending?'<small>RSVP por revisar</small>':'')+
+          (col.id==='table'&&row.seating?.length?'<ul>'+row.seating.map(seat=>'<li>'+esc((seat.person===row.id?'Principal':'Acompañante '+seat.person.split(':').at(-1))+' · '+seat.room+' · '+seat.table+(seat.seat?' · asiento '+seat.seat:''))+'</li>').join('')+'</ul>':'')+'</td>').join('')+(writable?'<td><button type="button" data-remove aria-label="Eliminar '+esc(row.name||'fila vacía')+'">×</button></td>':'')+'</tr>').join('')+
       '</tbody></table>'+(filtered.length?'':'<p class="empty">No hay filas para mostrar.</p>');
   }
   async function persist(batch,remove=[]){

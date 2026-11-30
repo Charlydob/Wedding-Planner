@@ -1,0 +1,33 @@
+# Wedding Planner V2 · iteración 09
+
+Base `6377308` de `v2/mvp`. La [especificación maestra](especificacion-v2.md) permanece vigente. Esta jornada cambia lógica y flujos, sin rediseño estético ni cambios en Hetzner.
+
+## Revisión de carencias y cambios
+
+| Área | Carencia de la entrega anterior | Resultado |
+| --- | --- | --- |
+| Invitados y salas | Una sala con acompañantes agrupados en el asiento de la persona principal. | Varias salas activas y distribuciones alternativas por sala. Crear, duplicar, cambiar, activar y eliminar distribuciones inactivas. Asignación individual, capacidad y asiento por persona; detección de duplicados entre salas activas. Las asignaciones anteriores se expanden al abrir el plano. Invitados muestra las ubicaciones principal y de acompañantes de las distribuciones activas. |
+| RSVP, menús y presupuesto | El aforo presupuestado y las respuestas podían quedar desacoplados. | Una boda puede usar las personas confirmadas, incluidos acompañantes, como base del presupuesto. El aforo explícito de un escenario tiene prioridad. Los menús globales y por mesa usan las personas vigentes. La lista de compatibilidad aplica al proveedor elegido. Las aportaciones económicas permanecen separadas y se conservan aunque el invitado decline. |
+| Invitaciones | Solo enlaces de medios externos y previsualización parcial. | Subida privada persistente de foto y vídeo. Fotografías reescaladas y recodificadas en navegador. Vista previa interactiva con el mismo sobre, formulario y acompañantes que en el enlace publicado. La simulación no escribe RSVP. |
+| Cuentas | Alta inicial y acceso por invitación. Recuperación autónoma pendiente. | Registro por correo verificado una vez inicializado el servicio. Cuentas existentes pueden verificar su dirección en Ajustes. Restablecimiento por enlace de un solo uso que invalida sesiones anteriores. La contraseña se elige desde el navegador. |
+| Proveedores y comunidad | Siete fichas sin precios; toda publicación dependía de revisión manual. | Diez fichas y una tarifa de partida publicada por su proveedor. Los autores con correo verificado publican automáticamente cuando no hay señales de riesgo. Cuarentena automática y posibilidad de denunciar. Dos cuentas con correo verificado ponen en cuarentena una misma aportación comunitaria. Las fichas oficiales conservan su fuente y sus denuncias quedan registradas para revisión. |
+| Planes y datos | Pro restringía temas y plantillas. | Se mantienen sus límites. Gratis admite 4 distribuciones y hasta 12 MiB de fotografías por boda. Pro admite 12 distribuciones, vídeo y hasta 60 MiB de biblioteca por boda. No hay cobros. SQLite se actualiza de forma aditiva al esquema 5. |
+
+Los expedientes de proveedores y sus fuentes anteriores se conservan. Se consultaron [Spinoff Photo](https://spinoffphoto.com/), [Galicia Visual](https://galiciavisual.es/) y [Bendita Flor](https://benditaflor.es/) el 30/11/2026. Spinoff Photo publica el reportaje de boda desde 1.800 € más IVA. Se registra como importe orientativo por reportaje, separado de los presupuestos comunitarios y privados. No se añadieron importes para los otros proveedores.
+
+## Comprobaciones
+
+- Cuatro pruebas Node superadas, con permisos entre bodas, archivos restringidos a su invitación, escenarios, bloqueo de duplicados entre salas y plan gratuito.
+- Chromium completó CSV, carga y visualización de foto y vídeo, sobre y formulario de prueba, RSVP, asientos individuales, publicación automática, cuarentena tras denuncias distintas, alta y restablecimiento con correo simulado. También se comprobó el bloqueo de reutilización del enlace y la revocación de la sesión anterior.
+- Se verificaron sintaxis, configuración de Compose y migración de datos. El plan dispone de una herramienta de administración sin interfaz pública ni cobros.
+
+## Seguridad, integración y límites
+
+- Se aplicó **AUTH-ONBOARDING-001 v1.1** mediante revisión de `36dcbee95c82944d6905c545288152bfe05b9da7` de LaBiblia. La revisión independiente comprobó cuentas, archivos y publicación. Se corrigieron el inicio de sesión concurrente con el restablecimiento, la diferencia de tiempo durante el envío, la exposición del nombre de fichas en cuarentena y el filtrado de enlaces de cuenta.
+- Los enlaces de cuenta duran 30 minutos. En un entorno real el administrador debe configurar `RESEND_API_KEY` y `ACCOUNT_MAIL_FROM` con un dominio remitente verificado. Sin estas variables se mantienen los accesos anteriores y el registro por correo queda desactivado. La vista local entrega enlaces simulados solo a direcciones terminadas en `@example.test`. No se envió correo real. [Documentación de envío](https://resend.com/docs/api-reference/emails/send-email)
+- Los archivos propios están en SQLite y forman parte de la copia habitual. Se admiten JPEG, PNG o WebP hasta 2 MiB tras recodificar, y MP4 o WebM hasta 15 MiB por vídeo. Se comprueban tipo y cabecera. Los vídeos que excedan el límite deben comprimirse antes de subirlos. Cada invitación muestra hasta una foto propia y un vídeo, con una biblioteca reutilizable por boda. Los huéspedes solo pueden pedir los archivos asociados al enlace vigente. Una revocación bloquea accesos futuros; no puede retirar archivos que ya se descargaron.
+- Las señales de moderación son heurísticas: duplicados, frecuencia, enlaces privados, datos de contacto, acortadores y precios atípicos. No equivalen a comprobación documental. Las denuncias de dos cuentas corroboran la señal, no la veracidad. No hay moderación humana rutinaria para contenido limpio de autores verificados. Las disputas y posibles falsos positivos en cuarentena necesitan resolución.
+- Quedan fuera de esta fase el rediseño visual, una galería multimedia por invitación, vídeo transcodificado en el servidor, envío real validado con un dominio de correo, cobertura exhaustiva del catálogo, interfaz de cobros y pruebas en dispositivos físicos. La disposición sigue siendo 2D.
+- Se consultaron **base-datos-hetzner** (huella `5fbb0809ae48a4edb379c7456f8918a3776c3abc`) y **SKILL-DEPLOY-HETZNER-001 v1.0.0**. Se conservó el aislamiento por boda y se comprobó integridad, referencias y acceso previo sobre una copia ficticia. La entrega sigue siendo exclusivamente local.
+
+Vista integrada: `npm run preview`, [abrir en este ordenador](http://127.0.0.1:3064/). Base `data/iteration09-preview.sqlite`. **Abrir boda de ejemplo** habilita los cinco temas y los flujos de medios Pro para probarlos. La siguiente fase es el rediseño visual de alta fidelidad.

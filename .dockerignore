@@ -8,5 +8,8 @@
 !room-service.mjs
 !catalog-service.mjs
 !catalog-seed.mjs
+!media.mjs
+!account-mail.mjs
+!plan-admin.mjs
 !public/
 !public/**

@@ -2,6 +2,7 @@ const labels={experience:'Experiencia',quote:'Presupuesto comunicado',publicPric
 const money=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
 export async function bindCatalog({current,api,base,esc,flash,writable,load,prefill,canModerate}){
   const root=document.querySelector('#community-catalog');
+  let reportDialog;
   let providers=[],mine={},active='',posts=[],stats=null,queue={};
   const find=()=>providers.find(item=>item.id===active);
   const names=()=>providers.map(item=>'<option value="'+esc(item.id)+'"'+(active===item.id?' selected':'')+'>'+esc(item.name)+' · '+esc(item.location)+'</option>').join('');
@@ -22,6 +23,7 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       '<p>'+esc(currentProvider.confidence)+(currentProvider.consulted?' · Consultada '+esc(currentProvider.consulted):'')+'</p>'+
       (currentProvider.source?'<p><a href="'+esc(currentProvider.source)+'" target="_blank" rel="noopener noreferrer">Consultar fuente</a></p>':'')+
       (writable&&!existing?'<button type="button" data-private class="primary">Guardar en mis opciones</button>':existing?'<p>Ya está guardado en esta boda.</p>':'')+
+      ' <button type="button" data-report="'+esc(currentProvider.id)+'" data-report-kind="provider">Denunciar ficha</button>'+
       '<h3>Precios y aportaciones</h3><p class="sub">Consulta las ofertas con el proveedor. Los presupuestos privados y contratos de esta boda permanecen aparte.</p>'+
       (stats?.median!=null?'<p>'+stats.count+' cuentas distintas · Mediana '+money.format(stats.median)+' por persona · Estimación de aportaciones sin verificación documental.</p>':'')+
       (posts.length?'<div class="grid">'+posts.map(post=>'<article class="card"><h3>'+esc(labels[post.type])+'</h3><p>'+esc(post.confidence)+'</p>'+
@@ -30,6 +32,7 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
         '<p class="preserve-lines">'+esc(post.text)+'</p>'+
         (post.source?'<p><a href="'+esc(post.source)+'" target="_blank" rel="noopener noreferrer">'+(post.type==='photo'?'Abrir fotografía':'Abrir fuente')+'</a></p>':'')+
         (writable&&post.type==='layout'?'<button type="button" data-use-layout="'+esc(post.id)+'">Usar plantilla en esta boda</button>':'')+
+        (!post.id.startsWith('official-')?'<button type="button" data-report="'+esc(post.id)+'" data-report-kind="post">Denunciar aportación</button>':'')+
         '</article>').join('')+'</div>':'<p>Esta ficha aún no tiene aportaciones publicadas.</p>')+
       '<details '+(prefill?'open':'')+'><summary>Añadir aportación pública</summary><form id="catalog-post" class="form-grid">'+
       '<label>Tipo<select name="type">'+Object.entries(labels).map(([key,label])=>'<option value="'+key+'"'+(prefill?.catalogId===active&&key==='quote'?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
@@ -45,9 +48,9 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       '<label>Fuente HTTPS, si la hay<input type="url" name="source"></label><label><input type="checkbox" name="consent" required> Confirmo que estos datos son públicos.</label>'+
       '<button type="submit" class="primary">Enviar ficha</button></form></details>'+
       '<details class="panel"><summary>Mis aportaciones</summary><ul>'+[...(mine.providers??[]).map(item=>({...item,scope:'provider',label:item.name})),...(mine.posts??[]).map(item=>({...item,scope:'post',label:labels[item.type]}))]
-      .map(item=>'<li>'+esc(item.label)+' · '+esc(({published:'Publicada',pending:'Pendiente de revisión',withdrawn:'Retirada',rejected:'Rechazada'})[item.status]??item.status)+
+      .map(item=>'<li>'+esc(item.label)+' · '+esc(({published:'Publicada',pending:'En cuarentena',withdrawn:'Retirada',rejected:'Rechazada'})[item.status]??item.status)+
       (item.status!=='withdrawn'?' <button type="button" data-withdraw="'+esc(item.id)+'" data-scope="'+item.scope+'">Retirar</button>':'')+'</li>').join('')+'</ul></details>'+
-      (canModerate?'<details class="panel"><summary>Cola de moderación</summary>'+
+      (canModerate?'<details class="panel"><summary>Cola de moderación</summary><p>'+((queue.reports??[]).length)+' contenidos con denuncias registradas.</p>'+
         [...(queue.providers??[]).map(item=>({...item,kind:'provider'})),...(queue.posts??[]).map(item=>({...item,kind:'post'}))].map(item=>
           '<article class="card"><h3>'+esc(item.name??labels[item.type])+'</h3><p>'+esc(item.location??item.text)+'</p>'+
           '<p>'+esc((item.flags??[]).join(' · ')||'Sin avisos automáticos')+'</p>'+
@@ -93,14 +96,14 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       if(event.target.id==='catalog-new'){
         const response=await api('/api/catalog','POST',{...values,consent:values.consent==='on'});
         active=response.id;
-        flash('Ficha enviada.');
+        flash(response.status==='published'?'Ficha publicada sin verificación independiente.':'Ficha en cuarentena automática.');
       }else{
         const data={...values,consent:values.consent==='on',authorized:values.authorized==='on',
           total:Number(values.total),attendees:values.attendees?Number(values.attendees):null};
         if(data.type==='layout') data.items=(await api(base+'/room')).items;
-        await api('/api/catalog/'+active+'/posts','POST',data);
+        const result=await api('/api/catalog/'+active+'/posts','POST',data);
         prefill=null;
-        flash('Aportación enviada.');
+        flash(result.status==='published'?'Aportación publicada sin verificación independiente.':'Aportación en cuarentena automática.');
       }
       await refresh();
     }catch(error){flash(error.message);}
@@ -110,6 +113,23 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
     const button=event.target.closest('button');
     if(!button) return;
     try{
+      if(button.dataset.report){
+        reportDialog=document.createElement('dialog');
+        reportDialog.innerHTML='<form><h2>Denunciar contenido</h2><label>Motivo<select name="reason">'+['Privacidad','Spam','Precio engañoso','Otro'].map(reason=>'<option>'+reason+'</option>').join('')+'</select></label>'+
+          '<div class="actions"><button class="primary" type="submit">Enviar denuncia</button><button type="button" data-cancel>Cancelar</button></div></form>';
+        const form=reportDialog.querySelector('form');
+        reportDialog.addEventListener('close',()=>reportDialog.remove(),{once:true});
+        form.querySelector('[data-cancel]').onclick=()=>reportDialog.close();
+        form.onsubmit=async event=>{
+          event.preventDefault();
+          try{
+            await api('/api/catalog/report','POST',{id:button.dataset.report,kind:button.dataset.reportKind,reason:form.elements.reason.value});
+            reportDialog.close();
+            flash('Denuncia registrada.');await refresh();
+          }catch(error){reportDialog.close();flash(error.message);}
+        };
+        root.append(reportDialog);reportDialog.showModal();return;
+      }
       if(button.dataset.moderate){
         await api('/api/catalog/moderation','POST',{id:button.dataset.moderate,kind:button.dataset.kind,decision:button.dataset.decision});
         await refresh();root.querySelector('details:last-child')?.setAttribute('open','');

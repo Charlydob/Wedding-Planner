@@ -28,15 +28,21 @@ export function invitationSettings(input,config,pro,check) {
   const template=input.template??'classic';
   const envelope=input.envelope===true;
   const video=media('video');
-  check(['classic','garden','editorial'].includes(template)&&(pro||!video&&!envelope&&template==='classic'),'Esta opción requiere el plan Pro.');
+  const mediaId=key=>{
+    const value=input[key]??'';
+    check(typeof value==='string'&&(!value||/^[a-f0-9-]{36}$/.test(value)),'Identificador de medio no válido.');
+    return value;
+  };
+  const photoId=mediaId('photoId'),videoId=mediaId('videoId');
+  check(['classic','garden','editorial'].includes(template)&&(pro||!video&&!videoId&&!envelope&&template==='classic'),'Esta opción requiere el plan Pro.');
   return {title:text('title',160),message:text('message',4000),schedule:text('schedule',1000),
-    photo:media('photo'),video,music:media('music'),template,envelope,max,fields:[...new Set(fields)],
+    photo:media('photo'),photoId,video,videoId,music:media('music'),template,envelope,max,fields:[...new Set(fields)],
     required:[...new Set(required)],requireNames:input.requireNames===true,editable:input.editable===true};
 }
 export function invitationView(settings,guest,config) {
   const columns=allowedColumns(config).filter(col=>settings.fields.includes(col.id));
   return {columns,values:Object.fromEntries(columns.map(col=>[col.id,guest[col.id]??null])),
-    state:guest.rsvp??'Pendiente',companions:(guest.party??[]).map(person=>({
+    state:guest.rsvp??'Pendiente',companions:Array.from({length:Math.min(settings.max,guest.companions??guest.party?.length??0)},(_,index)=>guest.party?.[index]??{}).map(person=>({
       name:person.name, ...(settings.fields.includes('menu')?{menu:person.menu}:{}),
       ...(settings.fields.includes('allergies')?{allergies:person.allergies}:{})}))};
 }

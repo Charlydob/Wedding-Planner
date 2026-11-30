@@ -1,4 +1,4 @@
-import {roomTypes,tableSummary} from './public/room-data.js';
+import {roomTypes,tableSummary,weddingRoster,individualSeats} from './public/room-data.js';
 
 export function roomGeometry(raw,check,privateLabels=true){
   check(Array.isArray(raw)&&raw.length<=250,'El plano admite hasta 250 elementos.');
@@ -29,11 +29,15 @@ export function saveRoom(input,guests,check){
       prefix.includes('webp')&&bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP'),'Imagen de referencia inválida.');
   }
   const tables=items.filter(item=>item.type==='table');
+  const roster=weddingRoster(guests);
   const seen=new Set(),seats=new Set();
   check(Array.isArray(input.assignments)&&input.assignments.length<=1500,'Demasiadas asignaciones.');
-  const assignments=input.assignments.map(row=>{
+  check(input.assignments.every(row=>row&&roster.some(person=>person.id===row.guest)),'Una persona ya no está disponible en esta boda.');
+  const entries=input.individual ? input.assignments : individualSeats(input,guests);
+  check(entries.length<=1500,'Demasiadas personas asignadas.');
+  const assignments=entries.map(row=>{
     const table=tables.find(t=>t.id===row?.table);
-    const guest=guests.find(g=>g.id===row?.guest);
+    const guest=roster.find(g=>g.id===row?.guest);
     check(table&&guest&&!seen.has(guest.id),'Invitado duplicado o mesa inexistente.');
     seen.add(guest.id);
     const seat=row.seat??null;
@@ -45,5 +49,5 @@ export function saveRoom(input,guests,check){
     return {guest:guest.id,table:table.id,seat};
   });
   for(const table of tables) check(tableSummary(table,assignments,guests).used<=table.capacity,'La mesa '+table.name+' supera su capacidad.');
-  return {name:input.name.trim(),items,reference:image,assignments};
+  return {name:input.name.trim(),items,reference:image,assignments,individual:true};
 }

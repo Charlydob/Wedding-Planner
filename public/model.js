@@ -4,7 +4,7 @@ export const states = ['Pendiente','Contactado','Respuesta','Visita o degustaci�
 export const committedStates = states.slice(6, 9);
 export const rsvp = ['Pendiente','Confirmado','No asiste'];
 export const fields = {
-  wedding: {name:'Nombre',place:'Lugar',date:'Fecha',limit:'Presupuesto total (€)',headcount:'Invitados estimados'},
+  wedding: {name:'Nombre',place:'Lugar',date:'Fecha',limit:'Presupuesto total (€)',headcount:'Invitados estimados',fromRsvp:'Presupuestar con personas confirmadas por RSVP'},
   supplier: {name:'Proveedor',category:'Categoría',service:'Servicio dentro de la categoría',state:'Estado histórico',contactStage:'Contacto',negotiationStage:'Negociación',bookingStage:'Contratación',paymentStage:'Pago',source:'Fuente',catalogId:'Proveedor del catálogo',location:'Ubicación',includes:'Servicios incluidos (clave por línea)',fixed:'Precio fijo (€)',per:'Precio por invitado (€)',minimum:'Mínimo de facturación (€)',extras:'Extras (€)',vat:'IVA (%)',deposit:'Anticipo previsto (€)',contract:'Importe acordado con IVA (€)',deadline:'Fecha límite',contact:'Contacto',availability:'Disponibilidad',capacity:'Capacidad',external:'Catering externo',compatible:'Caterings compatibles',exclusive:'Exclusividad',lodging:'Alojamiento del espacio',rain:'Plan de lluvia',specialty:'Especialidad o formato',conditions:'Condiciones',notes:'Notas'},
   task: {name:'Tarea',phase:'Fase',category:'Categoría',date:'Fecha límite',done:'Completada',notes:'Notas'},
   event: {name:'Evento',date:'Fecha',time:'Hora',place:'Lugar',notes:'Notas'},
@@ -25,8 +25,24 @@ export const includedServices = supplier => (supplier.includes??'').split(/\n|;/
 export function quote(supplier, guests) {
   if (supplier.contract != null && committedStates.includes(supplierState(supplier))) return Math.round(supplier.contract * 100);
   if (['fixed','per','minimum','extras'].every(key => supplier[key] == null) || supplier.per>0&&guests==null) return null;
-  const base = Math.max(supplier.minimum ?? 0, (supplier.fixed ?? 0) + (supplier.per ?? 0) * (guests??0));
-  return Math.round((base + (supplier.extras ?? 0)) * (100 + (supplier.vat ?? 0)));
+  const cents=value=>BigInt(Math.round((value??0)*100));
+  const variable=cents(supplier.fixed)+cents(supplier.per)*BigInt(guests??0);
+  const minimum=cents(supplier.minimum);
+  const taxable=(variable>minimum?variable:minimum)+cents(supplier.extras);
+  return Number((taxable*(10000n+cents(supplier.vat))+5000n)/10000n);
+}
+export function venueWarnings(venue,catering,guests) {
+  const warnings=[];
+  if(venue?.capacity!=null&&guests!=null&&guests>venue.capacity) warnings.push('El número de personas supera el aforo del espacio.');
+  if(venue&&catering){
+    const normalize=value=>value.trim().normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
+    const names=(venue.compatible??'').split(/[;,\n]/).map(normalize).filter(Boolean);
+    const match=names.includes(normalize(catering.name));
+    if(venue.external==='No'&&!match) warnings.push('El espacio no admite catering externo y este proveedor no figura en su lista de compatibles.');
+    else if(venue.external!=='Sí'&&!match) warnings.push('Confirma con el espacio que este catering es compatible.');
+    else if(venue.external==='Sí'&&names.length&&!match) warnings.push('El espacio acepta catering externo, pero este proveedor no figura en la lista registrada.');
+  }
+  return warnings;
 }
 export function budget(suppliers, payments, wedding, scenario) {
   const guests = scenario?.headcount ?? wedding.headcount ?? null;

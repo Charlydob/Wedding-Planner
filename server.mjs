@@ -9,6 +9,9 @@ import { defaultTheme, themes } from './public/themes.js';
 import { guestConfig, guestPatch } from './guest-service.mjs';
 import { invitationSettings, invitationView, responseFor } from './invitation-service.mjs';
 import {saveRoom} from './room-service.mjs';
+import {readMedia,sendMedia} from './media.mjs';
+import {mailEnabled,sendAccountLink} from './account-mail.mjs';
+import {individualSeats} from './public/room-data.js';
 import {catalogSeed,consulted} from './catalog-seed.mjs';
 import {contributionData,providerData,normalize,domainOf,median,communityFlags} from './catalog-service.mjs';
 
@@ -36,9 +39,15 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,wedding TEXT NOT NULL REFERENCES weddings(id), kind TEXT NOT NULL,data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS records_scope ON records(wedding,kind);
   CREATE TABLE IF NOT EXISTS initial_access(id INTEGER PRIMARY KEY CHECK(id=1), hash TEXT NOT NULL, expires INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS verified_email(user TEXT PRIMARY KEY REFERENCES users(id),verified INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS email_links(email TEXT NOT NULL,purpose TEXT NOT NULL,hash TEXT UNIQUE NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(email,purpose));
+  CREATE TABLE IF NOT EXISTS invitation_media(id TEXT PRIMARY KEY,wedding TEXT NOT NULL REFERENCES weddings(id),mime TEXT NOT NULL,bytes BLOB NOT NULL);
+  CREATE INDEX IF NOT EXISTS invitation_media_scope ON invitation_media(wedding);
   CREATE TABLE IF NOT EXISTS catalog_entries(id TEXT PRIMARY KEY, owner TEXT REFERENCES users(id), data TEXT NOT NULL, status TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS catalog_posts(id TEXT PRIMARY KEY, provider TEXT NOT NULL REFERENCES catalog_entries(id),
     author TEXT NOT NULL REFERENCES users(id), data TEXT NOT NULL, status TEXT NOT NULL, created TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS catalog_reports(target TEXT NOT NULL,kind TEXT NOT NULL,reporter TEXT NOT NULL REFERENCES users(id),
+    reason TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(target,kind,reporter));
   CREATE INDEX IF NOT EXISTS catalog_posts_provider ON catalog_posts(provider,status,created DESC);
   CREATE TABLE IF NOT EXISTS guest_invites(
     wedding TEXT REFERENCES weddings(id), guest TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
@@ -78,7 +87,7 @@ db.exec(`
         SELECT id FROM activity WHERE wedding=new.wedding ORDER BY id DESC LIMIT 1 OFFSET 100
       );
     END;
-  ${schemaVersion < 4 ? 'PRAGMA user_version=4;' : ''}
+  ${schemaVersion < 5 ? 'PRAGMA user_version=5;' : ''}
   COMMIT;
 `);
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -97,8 +106,12 @@ for(const item of catalogSeed) run('INSERT OR IGNORE INTO catalog_entries VALUES
 const moderators=new Set((process.env.CATALOG_MODERATORS??'').split(',').map(id=>id.trim()).filter(Boolean));
 const canModerate=user=>!!user&&(preview||moderators.has(user.id));
 const publicProviders = () => all("SELECT id,data FROM catalog_entries WHERE status='published' ORDER BY rowid DESC LIMIT 300").map(row=>{const {flags,...data}=unpack(row);return data;});
-const publishedPosts = id => all("SELECT id,data,created FROM catalog_posts WHERE provider=? AND status='published' ORDER BY created DESC LIMIT 100",id)
-  .map(row=>{const {flags,...data}=unpack(row);return {...data,created:row.created,confidence:'Aportación no verificada'};});
+const publishedPosts = id => {
+  const official=unpack(get('SELECT id,data FROM catalog_entries WHERE id=?',id)).prices??[];
+  const posts=all("SELECT id,data,created FROM catalog_posts WHERE provider=? AND status='published' ORDER BY created DESC LIMIT 100",id)
+    .map(row=>{const {flags,...data}=unpack(row);return {...data,created:row.created,confidence:'Aportación no verificada'};});
+  return [...official,...posts];
+};
 function communityStats(id){
   const rows=all("SELECT author,data FROM catalog_posts WHERE provider=? AND status='published' ORDER BY created DESC LIMIT 500",id);
   const latest=new Map();
@@ -126,7 +139,7 @@ function validate(kind,input) {
   const data = {};
   for (const key of Object.keys(fields[kind])) {
     const value = input[key];
-    if (key === 'done') {data.done = value === true; continue;}
+    if (key === 'done'||key==='fromRsvp') {if(value!==undefined||key==='done') data[key]=value===true;continue;}
     if (value == null || value === '') continue;
     if (key === 'choices') {
       check(typeof value === 'object' && !Array.isArray(value) && Object.entries(value).every(([cat,id])=>cat.length > 0 && cat.length <= 162 && typeof id === 'string'),'Alternativas inválidas.');
@@ -209,13 +222,32 @@ function clearAlternatives(w,id) {
 }
 const setting = (w,key,fallback) => JSON.parse(get('SELECT data FROM wedding_settings WHERE wedding=? AND key=?',w,key)?.data ?? JSON.stringify(fallback));
 const saveSetting = (w,key,data) => run('INSERT INTO wedding_settings VALUES(?,?,?) ON CONFLICT(wedding,key) DO UPDATE SET data=excluded.data',w,key,JSON.stringify(data));
+function weddingRooms(w){
+  const blank={name:'Salón',items:[],assignments:[],reference:'',rev:0,individual:true};
+  const set=setting(w,'room-set',{active:'original',plans:{original:setting(w,'room',blank)}});
+  const current=set.plans[set.active];
+  set.activeRooms??={[current.room??current.name]:set.active};
+  return set;
+}
+const activeRooms=set=>Object.values(set.activeRooms).map(id=>set.plans[id]).filter(Boolean);
+function activeSeats(set,guests){
+  const result=new Map();
+  const rooms=activeRooms(set);
+  for(const plan of rooms){
+    for(const row of individualSeats(plan,guests)){
+      const table=plan.items.find(item=>item.id===row.table);
+      if(table) result.set(row.guest,{room:plan.room??plan.name,table:table.name,seat:row.seat});
+    }
+  }
+  return result;
+}
 function accountPreferences(user) {
   const stored = get('SELECT theme,plan FROM preferences WHERE user=?',user);
   const plan = stored?.plan === 'pro' ? 'pro' : 'free';
   const allowed = themes.filter(theme => !theme.pro || plan === 'pro' || preview);
   const theme = allowed.some(item => item.id === stored?.theme) ? stored.theme : defaultTheme;
   return {theme,plan,availableThemes:allowed.map(item => item.id),features:{
-    premiumThemes:plan==='pro'||preview,premiumInvitations:plan==='pro'||preview
+    premiumThemes:plan==='pro'||preview,premiumInvitations:plan==='pro'||preview,advancedLayouts:plan==='pro'||preview,videoUploads:plan==='pro'||preview
   }};
 }
 function example(w) {
@@ -252,6 +284,7 @@ function previewWedding(res) {
 const staticFiles = {
   '/':['index.html','text/html; charset=utf-8'], '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'], '/model.js':['model.js','text/javascript; charset=utf-8'],
+  '/account.js':['account.js','text/javascript; charset=utf-8'],
   '/catalog.js':['catalog.js','text/javascript; charset=utf-8'],
   '/room.js':['room.js','text/javascript; charset=utf-8'], '/room-data.js':['room-data.js','text/javascript; charset=utf-8'],
   '/invitation.js':['invitation.js','text/javascript; charset=utf-8'],
@@ -283,7 +316,7 @@ async function body(req) {
 async function handle(req,res) {
   const path = new URL(req.url,origin).pathname.replace(/\/+$/,'') || '/';
   const method = req.method;
-  const asset = ['/setup','/login','/rsvp','/catalogo'].includes(path) ? assets['/'] : assets[path];
+  const asset = ['/setup','/login','/rsvp','/catalogo','/cuenta'].includes(path) ? assets['/'] : assets[path];
   if (['GET','HEAD'].includes(method) && asset) {
     const [data,mime] = asset;
     res.writeHead(200,{'Content-Type':mime,'Content-Length':data.length});
@@ -297,7 +330,7 @@ async function handle(req,res) {
   if (write && req.headers.origin !== origin) fail(403,'Origen de solicitud inválido.');
   const user = userOf(req);
   const send = data => reply(res,200,data);
-  if (method==='POST'&&['/api/rsvp/view','/api/rsvp/respond'].includes(path)) {
+  if (method==='POST'&&['/api/rsvp/view','/api/rsvp/respond','/api/rsvp/media'].includes(path)) {
     throttle('rsvp:'+(production?req.headers['x-forwarded-for']?.split(',').at(-1)?.trim()??req.socket.remoteAddress:req.socket.remoteAddress),90,600000);
     const input=await body(req);
     if(typeof input.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(input.token)) fail(404,'Esta invitación no está disponible.');
@@ -305,6 +338,12 @@ async function handle(req,res) {
     if(!invite) fail(404,'Esta invitación no está disponible.');
     const guest=unpack(record(invite.wedding,invite.guest,'guest'));
     const settings=JSON.parse(invite.data);
+    if(path.endsWith('/media')){
+      if(!['photoId','videoId'].includes(input.kind)||!settings[input.kind]) fail(404,'Medio no disponible.');
+      const media=get('SELECT mime,bytes FROM invitation_media WHERE id=? AND wedding=?',settings[input.kind],invite.wedding);
+      if(!media) fail(404,'Medio no disponible.');
+      return sendMedia(req,res,media,fail);
+    }
     const config=setting(invite.wedding,'guests',[]);
     const wedding=unpack(get('SELECT * FROM weddings WHERE id=?',invite.wedding));
     if(path.endsWith('/view')) return send({settings,wedding:{name:wedding.name,date:wedding.date,place:wedding.place},
@@ -324,8 +363,8 @@ async function handle(req,res) {
     return send(catalogAction==='stats'?communityStats(provider):publishedPosts(provider));
   }
   if (path === '/api/session' && method === 'GET') {
-    return send({email:user?.email,setupRequired:noAccounts(),...(preview?{preview:true}:{}),
-      ...(user?{...accountPreferences(user.id),canModerate:canModerate(user)}:{})});
+    return send({email:user?.email,setupRequired:noAccounts(),mail:mailEnabled(preview),...(preview?{preview:true}:{}),
+      ...(user?{...accountPreferences(user.id),canModerate:canModerate(user),emailVerified:!!get('SELECT 1 FROM verified_email WHERE user=?',user.id)}:{})});
   }
   if (preview && path === '/api/preview' && method === 'POST') {
     if (user) return send({email:user.email,preview:true,setupRequired:false,canModerate:true,...accountPreferences(user.id)});
@@ -339,6 +378,59 @@ async function handle(req,res) {
     if (!account.availableThemes.includes(theme)) fail(403,'Este tema requiere el plan Pro.');
     run('INSERT INTO preferences(user,theme) VALUES(?,?) ON CONFLICT(user) DO UPDATE SET theme=excluded.theme',user.id,theme);
     return send(accountPreferences(user.id));
+  }
+  if(method==='POST'&&['/api/account/request','/api/account/finish'].includes(path)){
+    if(!mailEnabled(preview)||(!preview&&noAccounts())) fail(503,'El acceso por correo todavía no está habilitado.');
+    const client=production?(req.headers['x-forwarded-for']?.split(',').at(-1)?.trim()??req.socket.remoteAddress):req.socket.remoteAddress;
+    throttle('account:'+client,24,600000);
+    const input=await body(req);
+    if(path.endsWith('/request')){
+      const purpose=input.purpose;
+      check(['signup','reset','verify'].includes(purpose),'Solicitud inválida.');
+      const signed=userOf(req);
+      if(purpose==='verify'&&!signed) fail(401,'Inicia sesión para verificar tu correo.');
+      const email=purpose==='verify'?signed.email:emailOf(input.email);
+      throttle('account-email:'+email,4,600000);
+      const existing=get('SELECT id FROM users WHERE email=?',email);
+      const verified=existing&&get('SELECT 1 FROM verified_email WHERE user=?',existing.id);
+      const eligible=purpose==='signup'?!existing:purpose==='reset'?verified:!verified;
+      if(!eligible) return send({ok:true});
+      const token=random(),fingerprint=hash(token);
+      run('DELETE FROM email_links WHERE expires<=?',Date.now());
+      run('INSERT INTO email_links VALUES(?,?,?,?) ON CONFLICT(email,purpose) DO UPDATE SET hash=excluded.hash,expires=excluded.expires',email,purpose,fingerprint,Date.now()+1800000);
+      const link=origin+'/cuenta#'+purpose+'='+token;
+      if(preview){
+        const previewLink=await sendAccountLink(email,link,purpose,true);
+        return send({ok:true,...(previewLink?{previewLink}:{})});
+      }
+      void sendAccountLink(email,link,purpose,false).catch(()=>run('DELETE FROM email_links WHERE hash=?',fingerprint));
+      return send({ok:true});
+    }
+    const {token,purpose,password,confirmation}=input;
+    check(['signup','reset','verify'].includes(purpose)&&typeof token==='string'&&/^[A-Za-z0-9_-]{43}$/.test(token),'Enlace inválido o caducado.');
+    const fingerprint=hash(token);
+    const link=()=>get('SELECT email FROM email_links WHERE hash=? AND purpose=? AND expires>?',fingerprint,purpose,Date.now());
+    const request=link();
+    if(!request) fail(404,'Enlace inválido, usado o caducado.');
+    if(purpose!=='verify') check(typeof password==='string'&&password.length>=12&&password.length<=128&&password===confirmation,'Las contraseñas deben coincidir y tener entre 12 y 128 caracteres.');
+    const salt=random(),key=purpose==='verify'?null:await digestPassword(password,salt);
+    return send(tx(()=>{
+      if(!link()) fail(404,'Enlace inválido, usado o caducado.');
+      const account=get('SELECT id FROM users WHERE email=?',request.email);
+      const active=userOf(req);
+      if(purpose==='verify'&&(!account||active?.id!==account.id)) fail(403,'Abre el enlace con la cuenta que solicitó la verificación.');
+      if(purpose==='signup'&&account||purpose==='reset'&&(!account||!get('SELECT 1 FROM verified_email WHERE user=?',account.id))) fail(404,'Enlace no disponible.');
+      const id=account?.id??randomUUID();
+      if(purpose==='signup') run('INSERT INTO users VALUES(?,?,?,?)',id,request.email,salt,key);
+      if(purpose==='reset'){
+        run('UPDATE users SET salt=?,password=? WHERE id=?',salt,key,id);
+        run('DELETE FROM sessions WHERE user=?',id);
+      }
+      run('INSERT OR IGNORE INTO verified_email VALUES(?,?)',id,Date.now());
+      run('DELETE FROM email_links WHERE email=? AND purpose=?',request.email,purpose);
+      if(purpose!=='verify') setSession(res,id,active);
+      return {ok:true};
+    }));
   }
   if (method === 'POST' && ['/api/register','/api/login','/api/setup'].includes(path)) {
     const client = production ? (req.headers['x-forwarded-for']?.split(',').at(-1)?.trim() || req.socket.remoteAddress) : req.socket.remoteAddress;
@@ -381,17 +473,43 @@ async function handle(req,res) {
       const encoded = existing?.password.startsWith('s2:') ? existing.password.slice(3) : legacy ? existing.password : null;
       const key = await passwordKey(password,existing?.salt ?? 'invalid-account-salt',legacy);
       if (!encoded || !timingSafeEqual(key,Buffer.from(encoded,'hex'))) fail(401,'Correo o contraseña incorrectos.');
-      tx(()=>setSession(res,existing.id,user));
+      tx(()=>{
+        const current=get('SELECT salt,password FROM users WHERE id=?',existing.id);
+        if(!current||current.salt!==existing.salt||current.password!==existing.password) fail(401,'La contraseña cambió. Vuelve a iniciar sesión.');
+        setSession(res,existing.id,user);
+      });
     }
     return send({email,setupRequired:false});
   }
   if (!user) fail(401,'Inicia sesión.');
   if(catalogScope==='catalog'){
+    if(path==='/api/catalog/report'&&method==='POST'){
+      const {id,kind,reason}=await body(req);
+      if(!userOf(req)) fail(401,'Tu sesión ha caducado.');
+      if(!preview&&!get('SELECT 1 FROM verified_email WHERE user=?',user.id)) fail(403,'Verifica tu correo antes de denunciar.');
+      check(typeof id==='string'&&['provider','post'].includes(kind)&&['Privacidad','Spam','Precio engañoso','Otro'].includes(reason),'Denuncia inválida.');
+      throttle('report:'+user.id,12,600000);
+      return send(tx(()=>{
+        const table=kind==='provider'?'catalog_entries':'catalog_posts';
+        const target=get('SELECT * FROM '+table+' WHERE id=? AND status=?',id,'published');
+        if(!target) fail(404,'Contenido no disponible.');
+        if((target.owner??target.author)===user.id) fail(400,'Puedes retirar tu propia aportación.');
+        run('INSERT OR IGNORE INTO catalog_reports VALUES(?,?,?,?,?)',id,kind,user.id,reason,new Date().toISOString());
+        const count=get('SELECT count(*) AS n FROM catalog_reports WHERE target=? AND kind=?',id,kind).n;
+        if(count>=2&&(kind==='post'||target.owner)){
+          const data=JSON.parse(target.data);
+          data.flags=[...new Set([...(data.flags??[]),'Dos cuentas denunciaron el contenido'])];
+          run('UPDATE '+table+' SET data=?,status=? WHERE id=?',JSON.stringify(data),'pending',id);
+        }
+        return {ok:true};
+      }));
+    }
     if(path==='/api/catalog/moderation'){
       if(!canModerate(user)) fail(403,'Se requiere permiso de moderación.');
       if(method==='GET') return send({
         providers:all("SELECT id,data FROM catalog_entries WHERE status='pending' ORDER BY rowid LIMIT 100").map(unpack),
-        posts:all("SELECT id,data,provider FROM catalog_posts WHERE status='pending' ORDER BY created LIMIT 150").map(row=>({...unpack(row),provider:row.provider}))
+        posts:all("SELECT id,data,provider FROM catalog_posts WHERE status='pending' ORDER BY created LIMIT 150").map(row=>({...unpack(row),provider:row.provider})),
+        reports:all('SELECT target,kind,count(*) AS count FROM catalog_reports GROUP BY target,kind ORDER BY max(created) DESC LIMIT 100')
       });
       if(method==='POST'){
         const {id,kind,decision}=await body(req);
@@ -403,6 +521,7 @@ async function handle(req,res) {
           if(!item||item.status!=='pending') fail(409,'La aportación ya no está en revisión.');
           if(decision==='published') check(!JSON.parse(item.data).flags?.includes('Posibles datos privados'),'Rechaza y solicita una versión sin datos privados.');
           run('UPDATE '+table+' SET status=? WHERE id=?',decision,id);
+          run('DELETE FROM catalog_reports WHERE target=? AND kind=?',id,kind);
           return {ok:true};
         }));
       }
@@ -415,10 +534,13 @@ async function handle(req,res) {
       const old=all("SELECT id,data FROM catalog_entries WHERE status IN ('published','pending')").map(unpack)
         .find(item=>normalize(item.name)===normalize(data.name)&&(normalize(item.location)===normalize(data.location)||
           (item.source&&data.source&&domainOf(item.source)===domainOf(data.source))));
-      if(old) fail(409,'Ya existe una ficha similar: '+old.name);
+      if(old) fail(409,'Ya existe una ficha similar o una propuesta pendiente para este proveedor.');
       const id=randomUUID();
-      run('INSERT INTO catalog_entries VALUES(?,?,?,?)',id,user.id,JSON.stringify({...data,confidence:'Aportación no verificada',flags:communityFlags(data)}),'pending');
-      return send({id});
+      const flags=communityFlags(data);
+      if(!preview&&!get('SELECT 1 FROM verified_email WHERE user=?',user.id)) flags.push('Correo del autor sin verificar');
+      const status=flags.length?'pending':'published';
+      run('INSERT INTO catalog_entries VALUES(?,?,?,?)',id,user.id,JSON.stringify({...data,confidence:'Aportación no verificada',flags}),status);
+      return send({id,status});
     }
     if(provider&&catalogAction==='posts'&&method==='POST'){
       const input=await body(req);
@@ -431,9 +553,11 @@ async function handle(req,res) {
         .map(row=>{const {flags,...entry}=JSON.parse(row.data);return entry;});
       const submissionCount=get('SELECT count(*) AS n FROM catalog_posts WHERE author=? AND created>?',user.id,since).n;
       const flags=communityFlags(data,{recent,submissionCount,reference:communityStats(provider).median});
+      if(!preview&&!get('SELECT 1 FROM verified_email WHERE user=?',user.id)) flags.push('Correo del autor sin verificar');
       const id=randomUUID();
-      run('INSERT INTO catalog_posts VALUES(?,?,?,?,?,?)',id,provider,user.id,JSON.stringify({...data,flags}),'pending',new Date().toISOString());
-      return send({id});
+      const status=flags.length?'pending':'published';
+      run('INSERT INTO catalog_posts VALUES(?,?,?,?,?,?)',id,provider,user.id,JSON.stringify({...data,flags}),status,new Date().toISOString());
+      return send({id,status});
     }
     if(path==='/api/catalog/mine'&&method==='GET') return send({
       providers:all('SELECT id,data,status FROM catalog_entries WHERE owner=? ORDER BY rowid DESC LIMIT 100',user.id).map(row=>({...unpack(row),status:row.status})),
@@ -488,9 +612,19 @@ async function handle(req,res) {
   if (!member) fail(404,'Boda inexistente.');
   if (write && member.role === 'viewer') fail(403,'Tienes acceso de lectura.');
   if (!kind && method === 'GET') {
+    const items=records(w).map(row=>({...unpack(row),kind:row.kind}));
+    const guests=items.filter(row=>row.kind==='guest');
+    const set=weddingRooms(w),layouts=activeRooms(set),seats=activeSeats(set,guests);
+    if(layouts.some(plan=>plan.items.length)){
+      for(const guest of guests){
+        const assigned=seats.get(guest.id);
+        guest.table=assigned?(layouts.length>1?assigned.room+' · ':'')+assigned.table:undefined;
+        guest.seating=[...seats].filter(([key])=>key===guest.id||key.startsWith(guest.id+':')).map(([person,seat])=>({person,...seat}));
+      }
+    }
     return send({wedding:unpack(get('SELECT * FROM weddings WHERE id=?',w)), role:member.role,
       guestColumns:setting(w,'guests',[]),
-      records:records(w).map(row=>({...unpack(row),kind:row.kind})),
+      records:items,
       activity:all('SELECT kind,operation,name,response,created FROM activity WHERE wedding=? ORDER BY id DESC LIMIT 12',w)});
   }
   if (!kind && method === 'PUT') {
@@ -499,33 +633,94 @@ async function handle(req,res) {
     run('UPDATE weddings SET data=? WHERE id=?',JSON.stringify(data),w);
     return send({ok:true});
   }
-  if(kind==='room'){
-    const fallback={name:'Salón',items:[],assignments:[],reference:'',rev:0};
-    const guests=()=>all("SELECT id,data FROM records WHERE wedding=? AND kind='guest'",w).map(unpack);
-    if(method==='GET'){
-      const layout=setting(w,'room',fallback);
-      const existing=new Set(guests().map(guest=>guest.id));
-      layout.assignments=layout.assignments.filter(item=>existing.has(item.guest));
-      return send(layout);
-    }
-    if(method==='PUT'){
+  if(kind==='room'||kind==='rooms'){
+    const blank={name:'Salón',items:[],assignments:[],reference:'',rev:0,individual:true};
+    const collection=()=>weddingRooms(w);
+    const people=()=>all("SELECT id,data FROM records WHERE wedding=? AND kind='guest'",w).map(unpack);
+    const snapshot=(plan,guests)=>({...plan,assignments:individualSeats(plan,guests),individual:true});
+    const summary=set=>({active:set.active,activePlans:Object.values(set.activeRooms),plans:Object.entries(set.plans).map(([id,plan])=>({id,name:plan.name,room:plan.room??plan.name}))});
+    const checkActive=(set,guests)=>{
+      const seen=new Set();
+      for(const plan of activeRooms(set)){
+        for(const row of individualSeats(plan,guests)){
+          check(!seen.has(row.guest),'Una persona ya tiene asiento en otra sala activa.');
+          seen.add(row.guest);
+        }
+      }
+    };
+    if(kind==='rooms'&&method==='GET') return send(summary(collection()));
+    if(kind==='rooms'&&method==='POST'){
       const input=await scopedBody();
       return send(tx(()=>{
-        const old=setting(w,'room',fallback);
-        if(input.rev!==old.rev) fail(409,'El plano cambió en otra sesión. Vuelve a abrirlo antes de guardar.');
-        const people=guests();
-        const result={...saveRoom(input,people,check),rev:old.rev+1};
-        const assign=(layout,guest)=>layout.items.find(table=>table.id===layout.assignments.find(row=>row.guest===guest.id)?.table)?.name;
-        for(const person of people){
-          const before=assign(old,person),after=assign(result,person);
-          if(after===person.table||(!after&&(!before||before!==person.table))) continue;
-          if(after) person.table=after;else delete person.table;
-          const id=person.id;delete person.id;
-          run('UPDATE records SET data=? WHERE wedding=? AND id=?',JSON.stringify(person),w,id);
+        const set=collection();
+        if(input.action==='activate'){
+          check(typeof input.id==='string'&&Object.hasOwn(set.plans,input.id),'Distribución inexistente.');
+          set.active=input.id;
+          const plan=set.plans[input.id];
+          set.activeRooms={...set.activeRooms,[plan.room??plan.name]:input.id};
+          checkActive(set,people());
+        }else if(input.action==='delete'){
+          check(typeof input.id==='string'&&!Object.values(set.activeRooms).includes(input.id)&&Object.hasOwn(set.plans,input.id),'Activa otra distribución antes de eliminar esta.');
+          delete set.plans[input.id];
+        }else{
+          const limit=accountPreferences(user.id).features.advancedLayouts?12:4;
+          check(['create','copy'].includes(input.action)&&Object.keys(set.plans).length<limit,'Has alcanzado el límite de distribuciones de tu plan.');
+          check(typeof input.name==='string'&&input.name.trim()&&input.name.length<=100&&typeof input.room==='string'&&input.room.trim()&&input.room.length<=100,'Indica sala y nombre de distribución.');
+          if(input.action==='copy') check(typeof input.id==='string'&&Object.hasOwn(set.plans,input.id),'Distribución inexistente.');
+          const key=randomUUID(), from=input.action==='copy'?set.plans[input.id]:blank;
+          set.plans[key]={...from,name:input.name.trim(),room:input.room.trim(),rev:0};
+          saveSetting(w,'room-set',set);
+          return {...summary(set),created:key};
         }
-        saveSetting(w,'room',result);
+        saveSetting(w,'room-set',set);
+        return summary(set);
+      }));
+    }
+    if(kind==='room'&&method==='GET'){
+      const set=collection(), selected=id??set.active;
+      if(!Object.hasOwn(set.plans,selected)) fail(404,'Distribución inexistente.');
+      return send(snapshot(set.plans[selected],people()));
+    }
+    if(kind==='room'&&method==='PUT'){
+      const input=await scopedBody();
+      return send(tx(()=>{
+        const set=collection(), selected=id??set.active;
+        if(!Object.hasOwn(set.plans,selected)) fail(404,'Distribución inexistente.');
+        const old=set.plans[selected];
+        if(input.rev!==old.rev) fail(409,'El plano cambió en otra sesión. Vuelve a abrirlo antes de guardar.');
+        const guests=people();
+        const result={...saveRoom(input,guests,check),room:old.room??old.name,rev:old.rev+1};
+        set.plans[selected]=result;
+        if(Object.values(set.activeRooms).includes(selected)) checkActive(set,guests);
+        saveSetting(w,'room-set',set);
         return result;
       }));
+    }
+  }
+  if(kind==='invitation-media'){
+    if(method==='GET'&&id){
+      const media=get('SELECT mime,bytes FROM invitation_media WHERE id=? AND wedding=?',id,w);
+      if(!media) fail(404,'Medio no disponible.');
+      return sendMedia(req,res,media,fail);
+    }
+    if(method==='GET') return send(all('SELECT id,mime,length(bytes) AS size FROM invitation_media WHERE wedding=? ORDER BY rowid DESC',w));
+    if(member.role!=='owner') fail(403,'Solo el propietario gestiona los medios de invitaciones.');
+    if(method==='POST'){
+      const features=accountPreferences(user.id).features;
+      const media=await readMedia(req,features.videoUploads,fail);
+      if(!userOf(req)||membership()?.role!=='owner') fail(403,'Tu acceso ha cambiado.');
+      return send(tx(()=>{
+        const existing=get('SELECT count(*) AS n,coalesce(sum(length(bytes)),0) AS bytes FROM invitation_media WHERE wedding=?',w);
+        check(existing.n<(features.videoUploads?60:20)&&existing.bytes+media.bytes.length<=(features.videoUploads?60:12)*1024*1024,'Has alcanzado el límite de medios de tu plan.');
+        const key=randomUUID();
+        run('INSERT INTO invitation_media VALUES(?,?,?,?)',key,w,media.mime,media.bytes);
+        return {id:key,mime:media.mime,size:media.bytes.length};
+      }));
+    }
+    if(method==='DELETE'&&id){
+      if(get("SELECT 1 FROM guest_invites WHERE wedding=? AND (json_extract(data,'$.photoId')=? OR json_extract(data,'$.videoId')=?)",w,id,id)) fail(409,'Retira el archivo de las invitaciones publicadas antes de borrarlo.');
+      if(!run('DELETE FROM invitation_media WHERE wedding=? AND id=?',w,id).changes) fail(404,'Medio no disponible.');
+      return send({ok:true});
     }
   }
   if(kind==='guest-invitations'){
@@ -536,6 +731,9 @@ async function handle(req,res) {
       const input=await scopedBody();
       if(!record(w,id,'guest')) fail(404,'Invitado inexistente.');
       const config=invitationSettings(input,setting(w,'guests',[]),accountPreferences(user.id).features.premiumInvitations,check);
+      for(const [key,type] of [['photoId','image/'],['videoId','video/']]){
+        if(config[key]) check(get('SELECT mime FROM invitation_media WHERE id=? AND wedding=?',config[key],w)?.mime.startsWith(type),'Archivo de invitación no disponible en esta boda.');
+      }
       const token=random();
       run('INSERT INTO guest_invites(wedding,guest,hash,data) VALUES(?,?,?,?) ON CONFLICT(guest) DO UPDATE SET hash=excluded.hash,data=excluded.data',w,id,hash(token),JSON.stringify(config));
       return send({link:origin+'/rsvp#'+token});
@@ -656,7 +854,7 @@ const server = http.createServer((req,res)=>{
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('X-Content-Type-Options','nosniff');
   const publicCard=/^\/rsvp\/*(?:\?|$)/.test(req.url);
-  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"+(publicCard?"; img-src 'self' https:; media-src https:":"; img-src 'self' data:"));
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"+(publicCard?"; img-src 'self' https: blob:; media-src https: blob:":"; img-src 'self' data: blob:; media-src 'self' blob:"));
   handle(req,res).catch(error=>{
     if (res.headersSent) return res.destroy();
     if (!error.status) console.error(error);
