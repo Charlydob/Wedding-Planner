@@ -10,7 +10,7 @@ import { guestConfig, guestPatch } from './guest-service.mjs';
 import { invitationSettings, invitationView, responseFor } from './invitation-service.mjs';
 import {saveRoom} from './room-service.mjs';
 import {catalogSeed,consulted} from './catalog-seed.mjs';
-import {contributionData,providerData,normalize,domainOf} from './catalog-service.mjs';
+import {contributionData,providerData,normalize,domainOf,median,communityFlags} from './catalog-service.mjs';
 
 const port = Number(process.env.PORT ?? 3047);
 const origin = new URL(process.env.APP_ORIGIN ?? 'http://localhost:'+port).origin;
@@ -94,9 +94,20 @@ const all = (sql,...args) => db.prepare(sql).all(...args);
 const run = (sql,...args) => db.prepare(sql).run(...args);
 const unpack = row => ({...JSON.parse(row.data),id:row.id});
 for(const item of catalogSeed) run('INSERT OR IGNORE INTO catalog_entries VALUES(?,NULL,?,?)',item.id,JSON.stringify({...item,consulted,confidence:'Fuente oficial'}),'published');
-const publicProviders = () => all("SELECT id,data FROM catalog_entries WHERE status='published' ORDER BY rowid DESC LIMIT 300").map(unpack);
+const moderators=new Set((process.env.CATALOG_MODERATORS??'').split(',').map(id=>id.trim()).filter(Boolean));
+const canModerate=user=>!!user&&(preview||moderators.has(user.id));
+const publicProviders = () => all("SELECT id,data FROM catalog_entries WHERE status='published' ORDER BY rowid DESC LIMIT 300").map(row=>{const {flags,...data}=unpack(row);return data;});
 const publishedPosts = id => all("SELECT id,data,created FROM catalog_posts WHERE provider=? AND status='published' ORDER BY created DESC LIMIT 100",id)
-  .map(row=>({...unpack(row),created:row.created,confidence:'Aportación no verificada'}));
+  .map(row=>{const {flags,...data}=unpack(row);return {...data,created:row.created,confidence:'Aportación no verificada'};});
+function communityStats(id){
+  const rows=all("SELECT author,data FROM catalog_posts WHERE provider=? AND status='published' ORDER BY created DESC LIMIT 500",id);
+  const latest=new Map();
+  for(const row of rows) {
+    const data=JSON.parse(row.data);
+    if(data.type==='quote'&&data.perPerson>0&&!latest.has(row.author)) latest.set(row.author,data.perPerson);
+  }
+  return {count:latest.size,median:latest.size>=3?median([...latest.values()]):null};
+}
 const fail = (status,message) => { throw Object.assign(new Error(message),{status}); };
 const check = (condition,message) => {if (!condition) fail(400,message);};
 const tx = fn => {
@@ -202,7 +213,9 @@ function accountPreferences(user) {
   const plan = stored?.plan === 'pro' ? 'pro' : 'free';
   const allowed = themes.filter(theme => !theme.pro || plan === 'pro' || preview);
   const theme = allowed.some(item => item.id === stored?.theme) ? stored.theme : defaultTheme;
-  return {theme,plan,availableThemes:allowed.map(item => item.id)};
+  return {theme,plan,availableThemes:allowed.map(item => item.id),features:{
+    premiumThemes:plan==='pro'||preview,premiumInvitations:plan==='pro'||preview
+  }};
 }
 function example(w) {
   const p = add(w,'supplier',{name:'Pazo da Brétema · ficticio',category:'Pazo',state:'Presupuesto recibido',fixed:4200,vat:21,external:'Sí',compatible:'Catering Atlántico · ficticio',capacity:140});
@@ -233,7 +246,7 @@ function previewWedding(res) {
     add(wedding,'guest',{name:'Dani · ejemplo',rsvp:'Pendiente'});
     setSession(res,user,null);
   });
-  return {email,preview:true,setupRequired:false,...accountPreferences(user)};
+  return {email,preview:true,setupRequired:false,canModerate:true,...accountPreferences(user)};
 }
 const staticFiles = {
   '/':['index.html','text/html; charset=utf-8'], '/style.css':['style.css','text/css; charset=utf-8'],
@@ -305,16 +318,16 @@ async function handle(req,res) {
   }
   if(path==='/api/catalog'&&method==='GET') return send(publicProviders());
   const [, , catalogScope, provider, catalogAction]=path.split('/');
-  if(catalogScope==='catalog'&&provider&&catalogAction==='posts'&&method==='GET'){
+  if(catalogScope==='catalog'&&provider&&['posts','stats'].includes(catalogAction)&&method==='GET'){
     if(!get("SELECT 1 FROM catalog_entries WHERE id=? AND status='published'",provider)) fail(404,'Proveedor no disponible.');
-    return send(publishedPosts(provider));
+    return send(catalogAction==='stats'?communityStats(provider):publishedPosts(provider));
   }
   if (path === '/api/session' && method === 'GET') {
     return send({email:user?.email,setupRequired:noAccounts(),...(preview?{preview:true}:{}),
-      ...(user?accountPreferences(user.id):{})});
+      ...(user?{...accountPreferences(user.id),canModerate:canModerate(user)}:{})});
   }
   if (preview && path === '/api/preview' && method === 'POST') {
-    if (user) return send({email:user.email,preview:true,setupRequired:false,...accountPreferences(user.id)});
+    if (user) return send({email:user.email,preview:true,setupRequired:false,canModerate:true,...accountPreferences(user.id)});
     throttle('preview',60,600000);
     return send(previewWedding(res));
   }
@@ -373,24 +386,52 @@ async function handle(req,res) {
   }
   if (!user) fail(401,'Inicia sesión.');
   if(catalogScope==='catalog'){
+    if(path==='/api/catalog/moderation'){
+      if(!canModerate(user)) fail(403,'Se requiere permiso de moderación.');
+      if(method==='GET') return send({
+        providers:all("SELECT id,data FROM catalog_entries WHERE status='pending' ORDER BY rowid LIMIT 100").map(unpack),
+        posts:all("SELECT id,data,provider FROM catalog_posts WHERE status='pending' ORDER BY created LIMIT 150").map(row=>({...unpack(row),provider:row.provider}))
+      });
+      if(method==='POST'){
+        const {id,kind,decision}=await body(req);
+        if(!userOf(req)) fail(401,'Tu sesión ha caducado.');
+        check(typeof id==='string'&&['provider','post'].includes(kind)&&['published','rejected'].includes(decision),'Decisión inválida.');
+        const table=kind==='provider'?'catalog_entries':'catalog_posts';
+        return send(tx(()=>{
+          const item=get('SELECT data,status FROM '+table+' WHERE id=?',id);
+          if(!item||item.status!=='pending') fail(409,'La aportación ya no está en revisión.');
+          if(decision==='published') check(!JSON.parse(item.data).flags?.includes('Posibles datos privados'),'Rechaza y solicita una versión sin datos privados.');
+          run('UPDATE '+table+' SET status=? WHERE id=?',decision,id);
+          return {ok:true};
+        }));
+      }
+    }
     if(path==='/api/catalog'&&method==='POST'){
       const input=await body(req);
       check(userOf(req)&&input.consent===true,'Confirma que quieres publicar una ficha de proveedor.');
       const data=providerData(input,check);
-      const old=publicProviders().find(item=>(normalize(item.name)===normalize(data.name)&&normalize(item.location)===normalize(data.location))||
-        (item.source&&data.source&&domainOf(item.source)===domainOf(data.source)));
+      throttle('catalog:'+user.id,12,600000);
+      const old=all("SELECT id,data FROM catalog_entries WHERE status IN ('published','pending')").map(unpack)
+        .find(item=>normalize(item.name)===normalize(data.name)&&(normalize(item.location)===normalize(data.location)||
+          (item.source&&data.source&&domainOf(item.source)===domainOf(data.source))));
       if(old) fail(409,'Ya existe una ficha similar: '+old.name);
       const id=randomUUID();
-      run('INSERT INTO catalog_entries VALUES(?,?,?,?)',id,user.id,JSON.stringify({...data,confidence:'Aportación no verificada'}),'published');
+      run('INSERT INTO catalog_entries VALUES(?,?,?,?)',id,user.id,JSON.stringify({...data,confidence:'Aportación no verificada',flags:communityFlags(data)}),'pending');
       return send({id});
     }
     if(provider&&catalogAction==='posts'&&method==='POST'){
       const input=await body(req);
       check(userOf(req),'Tu sesión ha caducado.');
       if(!get("SELECT 1 FROM catalog_entries WHERE id=? AND status='published'",provider)) fail(404,'Proveedor no disponible.');
+      throttle('catalog:'+user.id,12,600000);
       const data=contributionData(input,check);
+      const since=new Date(Date.now()-86400000).toISOString();
+      const recent=all("SELECT data FROM catalog_posts WHERE author=? AND provider=? AND status NOT IN ('withdrawn','rejected') LIMIT 100",user.id,provider)
+        .map(row=>{const {flags,...entry}=JSON.parse(row.data);return entry;});
+      const submissionCount=get('SELECT count(*) AS n FROM catalog_posts WHERE author=? AND created>?',user.id,since).n;
+      const flags=communityFlags(data,{recent,submissionCount,reference:communityStats(provider).median});
       const id=randomUUID();
-      run('INSERT INTO catalog_posts VALUES(?,?,?,?,?,?)',id,provider,user.id,JSON.stringify(data),'published',new Date().toISOString());
+      run('INSERT INTO catalog_posts VALUES(?,?,?,?,?,?)',id,provider,user.id,JSON.stringify({...data,flags}),'pending',new Date().toISOString());
       return send({id});
     }
     if(path==='/api/catalog/mine'&&method==='GET') return send({
@@ -490,7 +531,7 @@ async function handle(req,res) {
     if(method==='GET') return send(all('SELECT guest,data,responded FROM guest_invites WHERE wedding=?',w).map(item=>({...item,data:JSON.parse(item.data)})));
     check(typeof id==='string'&&record(w,id,'guest'),'Invitado inexistente.');
     if(method==='POST'){
-      const config=invitationSettings(await scopedBody(),setting(w,'guests',[]),accountPreferences(user.id).availableThemes.length>1,check);
+      const config=invitationSettings(await scopedBody(),setting(w,'guests',[]),accountPreferences(user.id).features.premiumInvitations,check);
       const token=random();
       run('INSERT INTO guest_invites(wedding,guest,hash,data) VALUES(?,?,?,?) ON CONFLICT(guest) DO UPDATE SET hash=excluded.hash,data=excluded.data',w,id,hash(token),JSON.stringify(config));
       return send({link:origin+'/rsvp#'+token});

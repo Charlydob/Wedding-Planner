@@ -95,7 +95,7 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   assert.equal((await request('/api/preview','POST',{})).status,401);
   assert.equal((await request('/api/preferences','PUT',{theme:'diary'},owner.cookie)).status,403);
   assert.deepEqual((await request('/api/preferences','PUT',{theme:'journey'},owner.cookie)).value,
-    {theme:'journey',plan:'free',availableThemes:['journey']});
+    {theme:'journey',plan:'free',availableThemes:['journey'],features:{premiumThemes:false,premiumInvitations:false}});
   const inviter=async(name,role)=>{
     const {value}=await request(scoped+'/access','POST',{email:email(name),role},owner.cookie);
     return new URLSearchParams(new URL(value.link).hash.slice(1)).get('invitation');

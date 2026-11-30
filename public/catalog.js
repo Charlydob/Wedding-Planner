@@ -1,14 +1,15 @@
 const labels={experience:'Experiencia',quote:'Presupuesto comunicado',publicPrice:'Precio público orientativo',menu:'Menú',terms:'Condiciones',photo:'Fotografía propia',layout:'Plantilla de salón'};
 const money=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
-export async function bindCatalog({current,api,base,esc,flash,writable,load,prefill}){
+export async function bindCatalog({current,api,base,esc,flash,writable,load,prefill,canModerate}){
   const root=document.querySelector('#community-catalog');
-  let providers=[],mine={},active='',posts=[],stats=null;
+  let providers=[],mine={},active='',posts=[],stats=null,queue={};
   const find=()=>providers.find(item=>item.id===active);
   const names=()=>providers.map(item=>'<option value="'+esc(item.id)+'"'+(active===item.id?' selected':'')+'>'+esc(item.name)+' · '+esc(item.location)+'</option>').join('');
   const categories=()=>[...new Set(providers.map(item=>item.category))];
   const loadPosts=async()=>{
-    posts=active?await api('/api/catalog/'+active+'/posts'):[];
-    stats=null;
+    const selected=active;
+    const data=selected?await Promise.all([api('/api/catalog/'+selected+'/posts'),api('/api/catalog/'+selected+'/stats')]):[[],null];
+    if(selected===active) [posts,stats]=data;
   };
   function draw(){
     const currentProvider=find();
@@ -22,7 +23,7 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       (currentProvider.source?'<p><a href="'+esc(currentProvider.source)+'" target="_blank" rel="noopener noreferrer">Consultar fuente</a></p>':'')+
       (writable&&!existing?'<button type="button" data-private class="primary">Guardar en mis opciones</button>':existing?'<p>Ya está guardado en esta boda.</p>':'')+
       '<h3>Precios y aportaciones</h3><p class="sub">Consulta las ofertas con el proveedor. Los presupuestos privados y contratos de esta boda permanecen aparte.</p>'+
-      (stats?.count?'<p>'+stats.count+' cuentas distintas · Mediana '+money.format(stats.median)+' por persona · Estimación de aportaciones sin verificación documental.</p>':'')+
+      (stats?.median!=null?'<p>'+stats.count+' cuentas distintas · Mediana '+money.format(stats.median)+' por persona · Estimación de aportaciones sin verificación documental.</p>':'')+
       (posts.length?'<div class="grid">'+posts.map(post=>'<article class="card"><h3>'+esc(labels[post.type])+'</h3><p>'+esc(post.confidence)+'</p>'+
         (typeof post.total==='number'?'<p><strong>'+money.format(post.total)+'</strong> '+(post.unit==='person'?'por persona':'total')+
           (post.attendees?' · '+post.attendees+' asistentes':'')+(post.perPerson!=null&&post.unit!=='person'?' · '+money.format(post.perPerson)+' por persona':'')+' · '+esc(post.date)+'</p>':'')+
@@ -45,7 +46,15 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       '<button type="submit" class="primary">Enviar ficha</button></form></details>'+
       '<details class="panel"><summary>Mis aportaciones</summary><ul>'+[...(mine.providers??[]).map(item=>({...item,scope:'provider',label:item.name})),...(mine.posts??[]).map(item=>({...item,scope:'post',label:labels[item.type]}))]
       .map(item=>'<li>'+esc(item.label)+' · '+esc(({published:'Publicada',pending:'Pendiente de revisión',withdrawn:'Retirada',rejected:'Rechazada'})[item.status]??item.status)+
-      (item.status!=='withdrawn'?' <button type="button" data-withdraw="'+esc(item.id)+'" data-scope="'+item.scope+'">Retirar</button>':'')+'</li>').join('')+'</ul></details>';
+      (item.status!=='withdrawn'?' <button type="button" data-withdraw="'+esc(item.id)+'" data-scope="'+item.scope+'">Retirar</button>':'')+'</li>').join('')+'</ul></details>'+
+      (canModerate?'<details class="panel"><summary>Cola de moderación</summary>'+
+        [...(queue.providers??[]).map(item=>({...item,kind:'provider'})),...(queue.posts??[]).map(item=>({...item,kind:'post'}))].map(item=>
+          '<article class="card"><h3>'+esc(item.name??labels[item.type])+'</h3><p>'+esc(item.location??item.text)+'</p>'+
+          '<p>'+esc((item.flags??[]).join(' · ')||'Sin avisos automáticos')+'</p>'+
+          (item.total!=null?'<p>'+money.format(item.total)+' · '+esc(item.unit)+' · '+esc(item.date)+'</p>':'')+
+          (item.source?'<p><a href="'+esc(item.source)+'" target="_blank" rel="noopener noreferrer">Fuente aportada</a></p>':'')+
+          '<div class="actions">'+['published','rejected'].map(decision=>'<button type="button" data-moderate="'+esc(item.id)+'" data-kind="'+item.kind+'" data-decision="'+decision+'">'+(decision==='published'?'Publicar':'Rechazar')+'</button>').join('')+'</div></article>').join('')+
+        '</details>':'');
     filter();configurePost();
   }
   function configurePost(){
@@ -63,7 +72,7 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       '<button type="button" data-provider="'+esc(item.id)+'">'+esc(item.name)+'</button>').join('')+'</div>'+(items.length?'':'<p>Sin coincidencias.</p>');
   }
   async function refresh(){
-    [providers,mine]=await Promise.all([api('/api/catalog'),api('/api/catalog/mine')]);
+    [providers,mine,queue]=await Promise.all([api('/api/catalog'),api('/api/catalog/mine'),canModerate?api('/api/catalog/moderation'):{}]);
     if(!root.isConnected) return;
     if(!find()) active='';
     await loadPosts();draw();
@@ -101,6 +110,10 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
     const button=event.target.closest('button');
     if(!button) return;
     try{
+      if(button.dataset.moderate){
+        await api('/api/catalog/moderation','POST',{id:button.dataset.moderate,kind:button.dataset.kind,decision:button.dataset.decision});
+        await refresh();root.querySelector('details:last-child')?.setAttribute('open','');
+      }
       if(button.dataset.provider){prefill=null;await select(button.dataset.provider);}
       if(button.matches('[data-private]')){
         const provider=find();

@@ -6,6 +6,7 @@ services:
     init: true
     environment:
       APP_ORIGIN: ${APP_ORIGIN:?Configura APP_ORIGIN}
+      CATALOG_MODERATORS: ${CATALOG_MODERATORS:-}
     ports:
       - "127.0.0.1:${WEDDING_PORT:-3047}:3047"
     volumes:

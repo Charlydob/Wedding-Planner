@@ -21,6 +21,21 @@ export function providerData(input,check){
   };
   return {name:string('name',125),category:string('category',80),location:string('location',125),source:catalogUrl(input.source,check)};
 }
+export function median(values){
+  if(!values.length) return null;
+  const sorted=[...values].sort((a,b)=>a-b);
+  const mid=Math.floor(sorted.length/2);
+  return sorted.length%2?sorted[mid]:Math.round((sorted[mid-1]+sorted[mid])*50)/100;
+}
+export function communityFlags(data,{recent=[],submissionCount=0,reference=null}={}){
+  const text=[data.name,data.location,data.text].filter(Boolean).join(' ');
+  const flags=[];
+  if (/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:\+?\d[\s().-]*){9,}\b|#(?:activate|invitation)=|\/rsvp#/i.test(text+' '+(data.source??''))) flags.push('Posibles datos privados');
+  if (/(.)\1{10}|(?:https?:\/\/[^\s]+[\s\S]*?){3}/i.test(text)||submissionCount>=6) flags.push('Posible spam o frecuencia alta');
+  if (recent.some(item=>JSON.stringify(item)===JSON.stringify(data))) flags.push('Posible duplicado');
+  if (reference>0&&data.perPerson&&(data.perPerson<reference/4||data.perPerson>reference*4)) flags.push('Precio fuera del rango orientativo');
+  return flags;
+}
 export const contributionTypes={
   experience:'Experiencia',quote:'Presupuesto comunicado',publicPrice:'Precio público orientativo',menu:'Menú',terms:'Condiciones',photo:'Fotografía propia',layout:'Plantilla de salón'
 };

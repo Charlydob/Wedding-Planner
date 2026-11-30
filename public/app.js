@@ -256,6 +256,7 @@ function settings() {
         '<strong>'+esc(theme.name)+'</strong><small>'+(chosen?'Activo · ':'')+(theme.pro?'Pro':'Gratuito')+'</small></button>';
     }).join('')+'</div></section><section class="panel"><h2>Tu cuenta</h2>'+
     '<p>'+esc(session.preview?'Sesión de prueba':session.email)+(current?' · '+role[current.role]:'')+'</p>'+
+    '<p>Plan '+(session.plan==='pro'?'Pro':'Gratis')+(session.preview?' · Previsualización Pro habilitada':'')+'</p>'+
     '<div class="actions">'+btn('Nueva boda','new','','wedding')+
     (current?.role==='owner'?btn('Gestionar accesos','tab','Accesos'):'')+
     btn('Cerrar sesión','logout')+'</div></section>';
@@ -289,9 +290,9 @@ function render() {
     renderSubnav(parent)+(current || tab==='Ajustes' ? pages[tab]() :
       '<section class="hero"><div class="cover-copy"><h1>Empieza tu cuaderno</h1><p>Organiza la boda desde un espacio que puedes compartir con tu pareja.</p><div class="actions">'+btn('Crear boda','new','','wedding',true)+btn('Explorar datos de ejemplo','demo')+'</div></div></section>')+'</main></div>';
   if(current&&tab==='Invitados') guestGrid({current,esc,api,base:base(),flash,writable:writable()});
-  if(current&&tab==='Explorar') bindCatalog({current,api,base:base(),flash,esc,writable:writable(),load,prefill:catalogDraft}).catch(error=>flash(error.message));
+  if(current&&tab==='Explorar') bindCatalog({current,api,base:base(),flash,esc,writable:writable(),load,prefill:catalogDraft,canModerate:session.canModerate}).catch(error=>flash(error.message));
   if(current&&tab==='Mesas') bindRoom({current,api,base:base(),flash,esc,writable:writable()}).catch(error=>flash(error.message));
-  if(current&&tab==='Invitaciones') bindInvitations({current,api,base:base(),flash,writable:writable(),pro:session.availableThemes?.length>1,load});
+  if(current&&tab==='Invitaciones') bindInvitations({current,api,base:base(),flash,writable:writable(),pro:session.features?.premiumInvitations,load});
 }
 const numeric = ['limit','headcount','fixed','per','minimum','extras','vat','deposit','contract','capacity','amount'];
 function formField(kind,key,label,value) {
