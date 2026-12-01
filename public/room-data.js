@@ -26,7 +26,7 @@ export function weddingRoster(guests) {
     {...guest,parent:guest.id},
     ...Array.from({length:Math.min(30,seatsNeeded(guest)-1)},(_,index)=>{
       const person=guest.party?.[index]??{};
-      return {...person,id:guest.id+':'+(index+1),parent:guest.id,name:person.name||guest.name+' · Acompañante '+(index+1)};
+      return {...person,group:person.group??guest.group,id:guest.id+':'+(index+1),parent:guest.id,name:person.name||guest.name+' · Acompañante '+(index+1)};
     })
   ]);
 }

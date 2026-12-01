@@ -1,3 +1,4 @@
+import {fileControl,presentDialog} from './interface.js';
 import {guestColumns,fromCell} from './guest-data.js';
 import {weddingRoster} from './room-data.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -93,7 +94,7 @@ export function bindInvitations({current,base,api,flash,writable,canPublish,pro,
       '<div class="form-grid">'+[['photoId','Foto subida','image/'],...(pro?[['videoId','Vídeo subido','video/']]:[])].map(([key,label,mime])=>
         '<label>'+label+'<select name="'+key+'"><option value="">Sin archivo</option>'+library.filter(item=>item.mime.startsWith(mime)).map((item,index)=>
           '<option value="'+esc(item.id)+'"'+(settings[key]===item.id?' selected':'')+'>'+label+' '+(index+1)+' · '+Math.ceil(item.size/1024)+' KB</option>').join('')+'</select></label>'+
-        '<label>Subir '+label.toLowerCase()+'<input type="file" data-upload="'+key+'" accept="'+(key==='photoId'?'image/jpeg,image/png,image/webp':'video/mp4,video/webm')+'"></label><button type="button" data-delete-media="'+key+'">Borrar archivo seleccionado</button>').join('')+'</div>'+
+        fileControl('data-upload="'+key+'" accept="'+(key==='photoId'?'image/jpeg,image/png,image/webp':'video/mp4,video/webm')+'"','Subir '+label.toLowerCase())+'<button type="button" data-delete-media="'+key+'">Borrar archivo seleccionado</button>').join('')+'</div>'+
       '<div class="table"><table><thead><tr><th>Campo</th><th>Solicitar</th><th>Obligatorio</th></tr></thead><tbody>'+columns.map(col=>'<tr><td>'+esc(col.label)+'</td>'+
       ['fields','required'].map(key=>'<td><input type="checkbox" name="'+key+'" value="'+col.id+'" aria-label="'+(key==='fields'?'Solicitar ':'Obligatorio ')+esc(col.label)+'"'+(settings[key]?.includes(col.id)?' checked':'')+'></td>').join('')+'</tr>').join('')+
       '</tbody></table></div><div class="actions"><button type="submit" class="primary">Publicar y generar enlace</button><button type="button" data-preview>Vista previa</button>'+
@@ -143,19 +144,16 @@ export function bindInvitations({current,base,api,flash,writable,canPublish,pro,
         const data=read(button.form);
         if(!Number.isInteger(data.max)||data.max<0||data.max>30) throw Error('El límite de acompañantes debe estar entre 0 y 30.');
         const preview=document.createElement('dialog');
-        preview.setAttribute('aria-label','Vista previa de invitación');
-        preview.innerHTML='<p class="sub">Vista de prueba. No se envían respuestas. Los enlaces externos se muestran al publicar.</p><div></div><button type="button">Cerrar vista previa</button>';
-        const view=preview.querySelector('div');
-        const [close]=[...preview.children].filter(el=>el.tagName==='BUTTON');
-        close.onclick=()=>preview.close();
         preview.addEventListener('close',()=>preview.remove(),{once:true});
         root.append(preview);
+        presentDialog(preview,{id:'invitation-preview-title',text:'Vista previa de invitación'},'<p class="sub">Vista de prueba. Las respuestas se simulan.</p><div data-preview-card></div>');
+        const view=preview.querySelector('[data-preview-card]');
         renderGuestInvite(view,{settings:{...data,photo:'',video:'',music:''},wedding:current.wedding,columns:columns.filter(col=>data.fields.includes(col.id)),
           values:{},companions:[],state:'Pendiente',locked:false},{
           preview:true,resolve:(_,id)=>base+'/invitation-media/'+id,report:flash,
           respond:()=>{},complete:()=>{view.querySelector('form').innerHTML='<p role="status">Respuesta simulada. No se guardó ningún dato.</p>';}
         });
-        preview.showModal();
+
       }
       if(button.dataset.deleteMedia){
         const field=button.form.elements.namedItem(button.dataset.deleteMedia);

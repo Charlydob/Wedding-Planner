@@ -74,11 +74,16 @@ export function roomPainter(canvas,onReady){
     }
     pen.restore();
     if(type!=='table') return;
-    pen.font='600 15px system-ui';pen.textAlign='center';pen.textBaseline='middle';
-    const label=object.name+' · '+used+'/'+capacity;
-    const labelWidth=Math.min(158,pen.measureText(label).width+14);
-    pen.fillStyle='#fff8eaeb';pen.beginPath();pen.roundRect(x-labelWidth/2,y-12,labelWidth,24,6);pen.fill();
-    pen.fillStyle='#3d2b24';pen.fillText(label,x,y,labelWidth-8);
+    const compact=canvas.clientWidth<550;
+    pen.font=(compact?'600 24px':'600 15px')+' system-ui';pen.textAlign='center';pen.textBaseline='middle';
+    const occupancy=used+'/'+capacity;
+    const label=compact?object.name:object.name+' · '+occupancy;
+    const labelWidth=Math.min(compact?Math.max(94,w+3):158,pen.measureText(label).width+14);
+    const labelHeight=compact?50:24;
+    pen.fillStyle='#fff8eaeb';pen.beginPath();pen.roundRect(x-labelWidth/2,y-labelHeight/2,labelWidth,labelHeight,6);pen.fill();
+    pen.fillStyle='#3e281d';
+    pen.fillText(label,x,y-(compact?10:0),labelWidth-9);
+    if(compact) pen.fillText(occupancy,x,y+13,labelWidth-9);
   }
   return {ground,item};
 }

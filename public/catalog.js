@@ -1,3 +1,4 @@
+import {presentDialog} from './interface.js';
 const labels={experience:'Experiencia',quote:'Presupuesto comunicado',publicPrice:'Precio público orientativo',menu:'Menú',terms:'Condiciones',photo:'Fotografía propia',layout:'Plantilla de salón'};
 const money=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
 export async function bindCatalog({current,api,base,esc,flash,writable,load,prefill,canModerate}){
@@ -115,8 +116,9 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
     try{
       if(button.dataset.report){
         reportDialog=document.createElement('dialog');
-        reportDialog.innerHTML='<form><h2>Denunciar contenido</h2><label>Motivo<select name="reason">'+['Privacidad','Spam','Precio engañoso','Otro'].map(reason=>'<option>'+reason+'</option>').join('')+'</select></label>'+
-          '<div class="actions"><button class="primary" type="submit">Enviar denuncia</button><button type="button" data-cancel>Cancelar</button></div></form>';
+        root.append(reportDialog);
+        presentDialog(reportDialog,{id:'report-title',text:'Denunciar contenido'},'<label>Motivo<select name="reason">'+['Privacidad','Spam','Precio engañoso','Otro'].map(reason=>'<option>'+reason+'</option>').join('')+'</select></label>',
+          '<button type="button" data-cancel>Cancelar</button><button class="primary" type="submit">Enviar denuncia</button>','data-report-form');
         const form=reportDialog.querySelector('form');
         reportDialog.addEventListener('close',()=>reportDialog.remove(),{once:true});
         form.querySelector('[data-cancel]').onclick=()=>reportDialog.close();
@@ -128,7 +130,7 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
             flash('Denuncia registrada.');await refresh();
           }catch(error){reportDialog.close();flash(error.message);}
         };
-        root.append(reportDialog);reportDialog.showModal();return;
+        return;
       }
       if(button.dataset.moderate){
         await api('/api/catalog/moderation','POST',{id:button.dataset.moderate,kind:button.dataset.kind,decision:button.dataset.decision});

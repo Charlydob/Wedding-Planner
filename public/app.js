@@ -1,4 +1,4 @@
-import {categories, phases, states, committedStates, rsvp, fields, quote, budget, serviceKey, supplierState, venueWarnings} from './model.js';
+import {states, committedStates, rsvp, fields, quote, budget, serviceKey, supplierState, venueWarnings} from './model.js';
 import {themes, defaultTheme} from './themes.js';
 import {guestGrid} from './guest-grid.js';
 import {bindInvitations,publicRsvp} from './invitation.js';
@@ -6,6 +6,8 @@ import {bindRoom,weddingAttendance} from './room.js';
 import {accountPage} from './account.js';
 import {bindCatalog,publicCatalog} from './catalog.js';
 import {calendarDay, daysUntil, planningSummary} from './dashboard.js';
+import {calendarControl,fileControl,presentDialog,uploadPrivatePhoto} from './interface.js';
+import {optionPicker,bindOptionPickers} from './editor-options.js';
 
 const root = document.querySelector('#root');
 const dialog = document.querySelector('#editor');
@@ -40,6 +42,9 @@ const empty = message => '<p class="empty">'+esc(message)+'</p>';
 const table = (heads,rows) => '<div class="table" tabindex="0" role="region" aria-label="Tabla desplazable"><table><thead><tr>'+heads.map(h=>'<th scope="col">'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(cell=>'<td>'+cell+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 const options = (pairs,value) => pairs.map(([key,label])=>'<option value="'+esc(key)+'"'+(String(key)===String(value ?? '')?' selected':'')+'>'+esc(label)+'</option>').join('');
 const pairs = arr => arr.map(value=>[value,value]);
+const optionLabel=(key,id)=>current?.editorOptions?.[key]?.find(entry=>entry.id===id)?.name??id;
+const serviceLabel=key=>{const [cat,...rest]=key.split(' / ');return [optionLabel('category',cat),...rest].join(' / ');};
+const optionEntries=key=>current?.editorOptions?.[key]??[];
 const select = (id, label, entries, value) => '<label>'+esc(label)+'<select id="'+id+'">'+options(entries,value)+'</select></label>';
 function flash(message) {
   notice.textContent = message;
@@ -106,7 +111,7 @@ function metrics(data) {
 const selectedScenario = () => list('scenario').find(item=>item.id===scenario);
 const budgetWedding = () => current.wedding.fromRsvp?{...current.wedding,headcount:weddingAttendance(list('guest'))}:current.wedding;
 const totals = item => budget(list('supplier'),list('payment'),budgetWedding(),item);
-const supplierCategories = () => [...new Set([...categories,...list('supplier').map(s=>s.category)])];
+const supplierCategories = () => optionEntries('category').map(entry=>entry.id);
 const supplierGroups = () => [...new Set(list('supplier').map(serviceKey))].sort((a,b)=>a.localeCompare(b,'es'));
 function progress(label,done,total) {
   return '<div class="progress-row"><span>'+esc(label)+'</span><span>'+done+'/'+total+'</span><progress aria-label="'+esc(label)+'" value="'+done+'" max="'+Math.max(1,total)+'"></progress></div>';
@@ -137,7 +142,7 @@ function dashboard() {
   const panel=(title,html,destination)=>'<section class="card story"><div class="section-heading"><h2>'+title+'</h2>'+compactLink('Abrir '+title,destination)+'</div>'+html+'</section>';
   const rows=timelineRows().filter(row=>row.kind!=='wedding'&&!(row.done||row.kind==='event'&&row.date<today)).sort((a,b)=>(a.date??'9999').localeCompare(b.date??'9999')).slice(0,6);
   const providers=list('supplier').filter(s=>supplierState(s)!=='Descartado');
-  const photo=wedding.coverId?base()+'/invitation-media/'+esc(wedding.coverId):'/editorial.webp';
+  const photo=coverUrl(current.cover?.id??wedding.coverId);
   return '<section class="hero cover"><div class="cover-copy"><p class="kicker">'+esc([wedding.place,wedding.date?date(wedding.date):null].filter(Boolean).join(' · ')||'Mi boda')+'</p><h1>'+esc(wedding.name)+'</h1><p class="countdown">'+daysLabel+'</p></div>'+
     '<img class="cover-photo" src="'+photo+'" alt="" width="960" height="640" fetchpriority="high">'+(writable()?btn('✎','edit','','wedding').replace('type="button"','type="button" class="cover-edit" aria-label="Editar boda"'):'')+'</section>'+
     '<div class="dashboard-overview">'+
@@ -146,20 +151,20 @@ function dashboard() {
     (limit>0?'<progress aria-label="Utilización del presupuesto" max="'+limit+'" value="'+Math.min(limit,Math.max(data.estimated,limit-data.margin))+'"></progress>':'')+
     '<dl class="budget-lines"><dt>Pagado</dt><dd>'+euro(data.paid)+'</dd><dt>Comprometido pendiente</dt><dd>'+euro(data.pending)+'</dd><dt>Margen</dt><dd>'+euro(data.margin)+'</dd></dl>'+
     (data.missing?'<p class="sub">Estimación parcial · '+data.missing+' sin precio</p>':''),'Presupuesto')+
-    panel('Invitados','<div class="stat">'+totalPeople+'</div><p class="sub">Personas invitadas · '+guests.length+' invitaciones</p>'+
+    panel('Invitados','<div class="stat">'+totalPeople+'</div><p class="sub">Personas invitadas · '+guests.length+' invitaciones'+(wedding.headcount==null?'':' · '+wedding.headcount+' previstas')+'</p>'+
       '<dl class="guest-totals"><div><dt>Confirmados</dt><dd>'+confirmed+'</dd></div><div><dt>Pendientes</dt><dd>'+pending+'</dd></div></dl><small>'+(totalPeople-confirmed-pending)+' no asisten</small>','Invitados')+
     '</div><div class="dashboard-detail">'+
-    panel('Próximos pasos',rows.length?'<ul class="editorial-list">'+rows.map(item=>'<li><div>'+rowLink(item)+'<small>'+item.type+'</small></div><span>'+date(item.date)+'</span></li>').join('')+'</ul>':empty('Sin próximos pasos.'),'Agenda')+
+    panel('Próximos pasos',rows.length?'<ul class="editorial-list">'+rows.map(item=>'<li><div>'+rowLink(item)+'<small>'+esc(item.kind==='event'?optionLabel('eventType',item.type):item.type)+'</small></div><span>'+date(item.date)+'</span></li>').join('')+'</ul>':empty('Sin próximos pasos.'),'Agenda')+
     panel('Por contratar','<ul class="editorial-list">'+summary.pending.map(key=>{
       const provider=providers.filter(item=>serviceKey(item)===key).sort((a,b)=>states.indexOf(supplierState(b))-states.indexOf(supplierState(a)))[0];
-      return '<li><div><strong>'+esc(provider?.name??key)+'</strong><small>'+esc(key)+'</small></div>'+
+      return '<li><div><strong>'+esc(provider?.name??serviceLabel(key))+'</strong><small>'+esc(serviceLabel(key))+'</small></div>'+
         (provider&&writable()?'<select aria-label="Estado de '+esc(provider.name)+'" data-supplier-stage="'+esc(provider.id)+'">'+options(pairs(states),supplierState(provider))+'</select>':'')+'</li>';
     }).join('')+'</ul>','Proveedores')+
     '<details class="card story recent-activity"><summary>Actividad reciente</summary><ul class="editorial-list">'+(activity??[]).slice(0,6).map(item=>'<li><div><strong>'+esc(item.name)+'</strong><small>'+esc(item.response??item.operation)+'</small></div><span>'+shortDateTime.format(new Date(item.created.replace(' ','T')+'Z'))+'</span></li>').join('')+'</ul></details>'+
     '<section class="card story"><h2>Avance por categoría</h2>'+[...new Set([...summary.decisions.map(key=>key.split(' / ')[0]),...list('task').map(task=>task.category)])].sort((a,b)=>a.localeCompare(b,'es')).map(cat=>{
       const matches=key=>key===cat||key.startsWith(cat+' / ');
       const tasks=list('task').filter(task=>task.category===cat);
-      return '<details><summary>'+esc(cat)+'</summary>'+progress('Contratación',summary.contracted.filter(matches).length,summary.decisions.filter(matches).length)+progress('Tareas',tasks.filter(task=>task.done).length,tasks.length)+'</details>';
+      return '<details><summary>'+esc(optionLabel('category',cat))+'</summary>'+progress('Contratación',summary.contracted.filter(matches).length,summary.decisions.filter(matches).length)+progress('Tareas',tasks.filter(task=>task.done).length,tasks.length)+'</details>';
     }).join('')+'</section></div>';
 }
 
@@ -167,10 +172,10 @@ const itemActions = (item,extra='') => '<div class="actions">'+extra+(writable()
 const add = (kind,label='Añadir '+labels[kind].toLowerCase(),id='') => writable()?btn(label,'new',id,kind,true):'';
 const collapsedPhases=new Set();
 function checklist() {
-  return '<div class="toolbar"><h1>Tareas</h1>'+add('task')+'</div><div class="checklist-grid">'+phases.map(phase=>{
+  return '<div class="toolbar"><h1>Tareas</h1>'+add('task')+'</div><div class="checklist-grid">'+optionEntries('phase').map(({id:phase,name})=>{
     const items=list('task').filter(t=>t.phase===phase).sort((a,b)=>Number(a.done)-Number(b.done)||(a.date??'9999').localeCompare(b.date??'9999'));
-    return '<details class="check-phase" data-phase="'+esc(phase)+'"'+(collapsedPhases.has(phase)?'':' open')+'><summary>'+esc(phase)+' <small>'+items.filter(t=>t.done).length+'/'+items.length+'</small></summary>'+
-      (items.length?items.map(t=>'<div class="task-line"><input type="checkbox" aria-label="Completar '+esc(t.name)+'" data-task-check="'+esc(t.id)+'"'+(t.done?' checked':'')+(writable()?'':' disabled')+'><div><strong>'+esc(t.name)+'</strong><small>'+esc(t.category)+(t.date?' · '+date(t.date):'')+'</small></div>'+rowMenu(t)+'</div>').join(''):empty('Sin tareas.'))+'</details>';
+    return '<details class="check-phase" data-phase="'+esc(phase)+'"'+(collapsedPhases.has(phase)?'':' open')+'><summary>'+esc(name)+' <small>'+items.filter(t=>t.done).length+'/'+items.length+'</small></summary>'+
+      (items.length?items.map(t=>'<div class="task-line'+(t.done?' is-done':'')+'"><input type="checkbox" aria-label="Completar '+esc(t.name)+'" data-task-check="'+esc(t.id)+'"'+(t.done?' checked':'')+(writable()?'':' disabled')+'><div><strong>'+esc(t.name)+'</strong><small>'+esc(optionLabel('category',t.category))+(t.date?' · '+date(t.date):'')+'</small></div>'+rowMenu(t)+'</div>').join(''):empty('Sin tareas.'))+'</details>';
   }).join('')+'</div>';
 }
 
@@ -182,18 +187,18 @@ function suppliers() {
   const baseline = items.find(item=>item.id===reference);
   const referenceCost = baseline ? quote(baseline,guests) : null;
   return '<div class="toolbar"><h1>'+(comparing?'Comparar proveedores':'Mis opciones')+'</h1>'+add('supplier')+'</div>'+
-    select('category','Categoría',[['','Todas'],...pairs(supplierCategories())],category)+
+    select('category','Categoría',[['','Todas'],...optionEntries('category').map(({id,name})=>[id,name]).sort((a,b)=>a[1].localeCompare(b[1],'es'))],category)+(!comparing&&writable()?btn('Servicios necesarios','required-services'):'')+
     (items.length ? (comparing?'<section class="panel"><h2>Comparar ofertas</h2>'+select('reference','Proveedor de referencia',[['','Sin referencia'],...items.map(s=>[s.id,s.name])],reference)+
       '<p class="sub">Usa una referencia dentro del mismo servicio para ver la diferencia.</p>'+'<p class="sub">'+(guests===null?'Asistentes sin definir.':'Importes con IVA para '+guests+' invitados.')+' Un guion indica que falta un dato de precio.</p>'+
       table(['Proveedor','Servicio','Estado','Total',...(baseline?['Diferencia']:[]),'Capacidad','Catering externo','Disponibilidad'],items.map(s=>{
         const cost=quote(s,guests);
         const delta=referenceCost!=null&&cost!=null&&serviceKey(s)===serviceKey(baseline)?cost-referenceCost:null;
-        return [esc(s.name),esc(serviceKey(s)),esc(supplierState(s)),euro(cost),...(baseline?[(delta>0?'+':'')+euro(delta)]:[]),esc(s.capacity ?? '—'),esc(s.external ?? '—'),esc(s.availability ?? '—')];
+        return [esc(s.name),esc(serviceLabel(serviceKey(s))),esc(supplierState(s)),euro(cost),...(baseline?[(delta>0?'+':'')+euro(delta)]:[]),esc(s.capacity ?? '—'),esc(s.external ?? '—'),esc(s.availability ?? '—')];
       }))+'</section>':
-      '<div class="grid">'+items.map(s=>'<article class="card"><span class="tag">'+esc(supplierState(s))+'</span><h2>'+esc(s.name)+'</h2><p class="sub">'+esc(s.category)+'</p>'+
-        Object.entries(fields.supplier).filter(([key])=>!['name','state','category','catalogId'].includes(key) && s[key]!=null).map(([key,label])=>'<p><strong>'+esc(label)+'</strong> · '+esc(key==='deadline'?date(s[key]):s[key])+'</p>').join('')+
+      '<div class="grid">'+items.map(s=>'<article class="card"><span class="tag">'+esc(supplierState(s))+'</span><h2>'+esc(s.name)+'</h2><p class="sub">'+esc(optionLabel('category',s.category))+'</p>'+
+        Object.entries(fields.supplier).filter(([key])=>!['name','state','category','catalogId'].includes(key) && s[key]!=null).map(([key,label])=>'<p><strong>'+esc(key==='includes'?'Servicios incluidos':label)+'</strong> · '+esc(key==='deadline'?date(s[key]):key==='includes'?s[key].split('\n').map(serviceLabel).join(' · '):s[key])+'</p>').join('')+
         files.filter(f=>f.supplier===s.id).map(f=>'<div><a href="'+base()+'/file/'+f.id+'" download>'+esc(f.name)+'</a>'+itemActions(f)+'</div>').join('')+
-        itemActions(s,add('file','Adjuntar archivo',s.id)+(s.catalogId&&writable()?btn('Compartir presupuesto','share-quote',s.id):''))+'</article>').join('')+'</div>') : empty('Todavía no hay proveedores en esta categoría.'));
+        itemActions(s,add('file','Adjuntar archivo',s.id)+(s.catalogId&&writable()?btn('Compartir presupuesto','share-quote',s.id):'')+(s.category==='Pazo'&&current.role==='owner'?btn('Foto del espacio','venue-photo',s.id):''))+'</article>').join('')+'</div>') : empty('Todavía no hay proveedores en esta categoría.'));
 }
 function budgetPage() {
   const scenarios = list('scenario');
@@ -207,6 +212,7 @@ function budgetPage() {
   const partySize = inputs?.headcount ?? budgetWedding().headcount;
   const warnings = venueWarnings(venue,catering,partySize);
   return '<h1>Presupuesto</h1><div class="toolbar">'+select('scenario','Escenario activo',[['','Solo compromisos'],...scenarios.map(s=>[s.id,s.name])],scenario)+add('scenario','Nuevo escenario')+'</div>'+
+    (writable()?select('attendance-basis','Calcular para',[['planned','Asistentes previstos'],['confirmed','Asistentes confirmados']],current.wedding.fromRsvp?'confirmed':'planned'):'')+
     '<label>Simular número de asistentes<input id="simulation" type="number" min="0" max="100000" value="'+esc(simulation??'')+'" placeholder="'+esc(partySize??'')+'"></label>'+
     '<p>Personas confirmadas (incluye acompañantes) <strong>'+weddingAttendance(list('guest'))+'</strong></p>'+
     '<p>Aportaciones de invitados <strong>'+euro(contributions)+'</strong></p>'+
@@ -227,17 +233,17 @@ function guests() {
       '<button type="button" data-expand>Tabla ampliada</button></div>'+
       (writable()?'<div class="actions"><label>Filas nuevas<input name="rows" type="number" min="1" max="500" value="1"></label><button type="button" data-rows>Añadir filas</button>'+
       '<button type="button" data-clear-empty>Quitar vacías</button><button type="button" data-remove-selected>Eliminar seleccionadas</button>'+
-      '<label>Importar CSV<input name="csv" type="file" accept=".csv,.tsv,text/csv,text/plain"></label><button type="button" data-retry>Reintentar guardado</button>'+
+      fileControl('name="csv" accept=".csv,.tsv,text/csv,text/plain"','Importar CSV')+'<button type="button" data-retry>Reintentar guardado</button>'+
       '<details><summary>Configurar columnas</summary><div class="column-editor"></div><button type="button" data-add-column>Añadir columna</button> <button type="button" data-save-columns>Guardar columnas</button></details></div>':'')+
       '<button type="button" data-export>Exportar CSV</button><div class="guest-rows table" tabindex="0" aria-label="Tabla de invitados"></div></section>';
 }
 let timelineFilter='',timelineOrder='date',timelineGroup='no';
 function agenda(){
-  const rows=timelineRows().filter(row=>!timelineFilter||row.type===timelineFilter).sort((a,b)=>timelineOrder==='name'?a.name.localeCompare(b.name,'es'):(a.date??'9999').localeCompare(b.date??'9999')||(a.time??'').localeCompare(b.time??''));
+  const rows=timelineRows().filter(row=>!timelineFilter||(row.kind==='event'?'event:'+row.type:row.type)===timelineFilter).sort((a,b)=>timelineOrder==='name'?a.name.localeCompare(b.name,'es'):(a.date??'9999').localeCompare(b.date??'9999')||(a.time??'').localeCompare(b.time??''));
   const groups=timelineGroup==='yes'?Map.groupBy(rows,row=>row.place||'Sin ubicación'):new Map([['',rows]]);
-  return '<div class="toolbar"><h1>Cronología</h1>'+add('event')+'</div><div class="timeline-controls">'+select('timelineFilter','Tipo',[['','Todos'],...pairs(['Tarea','Evento','Cita','Visita','Proveedor','Boda'])],timelineFilter)+
+  return '<div class="toolbar"><h1>Cronología</h1>'+add('event')+'</div><div class="timeline-controls">'+select('timelineFilter','Tipo',[['','Todos'],...pairs(['Tarea','Proveedor','Boda']),...optionEntries('eventType').map(entry=>['event:'+entry.id,entry.name]).sort((a,b)=>a[1].localeCompare(b[1],'es'))],timelineFilter)+
     select('timelineOrder','Orden',[['date','Fecha'],['name','Nombre']],timelineOrder)+select('timelineGroup','Agrupar por lugar',[['no','No'],['yes','Sí']],timelineGroup)+'</div>'+
-    (rows.length?[...groups].map(([label,items])=>'<section class="panel">'+(label?'<h2>'+esc(label)+'</h2>':'')+'<ul class="editorial-list">'+items.map(item=>'<li><div>'+rowLink(item)+'<small>'+esc([item.type,item.time,item.place].filter(Boolean).join(' · '))+'</small></div><time>'+date(item.date)+'</time>'+rowMenu(item)+'</li>').join('')+'</ul></section>').join(''):empty('Sin actividades para mostrar.'));
+    (rows.length?[...groups].map(([label,items])=>'<section class="panel">'+(label?'<h2>'+esc(label)+'</h2>':'')+'<ul class="editorial-list">'+items.map(item=>'<li><div>'+rowLink(item)+'<small>'+esc([item.kind==='event'?optionLabel('eventType',item.type):item.type,item.time,item.place].filter(Boolean).join(' · '))+'</small></div><time>'+date(item.date)+'</time>'+rowMenu(item)+'</li>').join('')+'</ul></section>').join(''):empty('Sin actividades para mostrar.'));
 }
 
 function accessPage() {
@@ -329,49 +335,84 @@ function render() {
 }
 const numeric = ['limit','headcount','fixed','per','minimum','extras','vat','deposit','contract','capacity','amount'];
 function formField(kind,key,label,value) {
-  const item = '<label>'+esc(label);
-  const defaults = {eventType:['Evento','Cita','Visita'],category:supplierCategories(),state:states,phase:phases,rsvp,external:['Desconocido','Sí','No'],
+  const item = '<label><span class="field-legend">'+esc(label)+'</span>';
+  if(['phase','eventType','category'].includes(key)) return optionPicker(key,label,value,current.editorOptions,esc);
+  if(key==='content') return fileControl('name="content" required','Adjuntar archivo');
+  const defaults = {state:states,rsvp,external:['Desconocido','Sí','No'],
     contactStage:['','Pendiente','Contactado','Respuesta'],negotiationStage:['','Pendiente','Comparando','Oferta recibida'],
     bookingStage:['','Sin decisión','Reservado','Contratado','Descartado'],paymentStage:['','Pendiente','Anticipo','Pagado']};
-  if (key==='category'&&kind==='supplier') return item+'<input name="category" list="supplier-categories" required value="'+esc(value)+'"><datalist id="supplier-categories">'+options(pairs(supplierCategories()))+'</datalist></label>';
+
   if (key==='catalogId') return '<input type="hidden" name="catalogId" value="'+esc(value)+'">';
   if (key==='done'||key==='fromRsvp') return item+'<input type="checkbox" name="'+key+'"'+(value?' checked':'')+'></label>';
-  if (key==='choices') return supplierGroups().map(cat=>formField(kind,'choice:'+cat,cat,value?.[cat])).join('');
+  if (key==='choices') return supplierGroups().map(cat=>formField(kind,'choice:'+cat,serviceLabel(cat),value?.[cat])).join('');
   if (key.startsWith('choice:') || key==='supplier' || defaults[key]) {
-    const entries = key.startsWith('choice:') ? [['','Sin alternativa'],...list('supplier').filter(s=>serviceKey(s)===label && (supplierState(s)!=='Descartado'||s.id===value)).map(s=>[s.id,s.name])] :
+    const entries = key.startsWith('choice:') ? [['','Sin alternativa'],...list('supplier').filter(s=>serviceKey(s)===key.slice(7) && (supplierState(s)!=='Descartado'||s.id===value)).map(s=>[s.id,s.name])] :
       key==='supplier' ? [['','Selecciona proveedor'],...list('supplier').map(s=>[s.id,s.name])] : pairs(defaults[key]);
     return item+'<select name="'+esc(key)+'"'+(key==='supplier'?' required':'')+'>'+options(entries,value)+'</select></label>';
   }
-  if (['notes','conditions','includes','requiredServices'].includes(key)) return item+'<textarea name="'+key+'" maxlength="4000">'+esc(value)+'</textarea></label>';
+  if(key==='includes'){
+    const included=new Set((value??'').split(/\n|;/).map(name=>name.trim()).filter(Boolean));
+    const available=[...new Set([...supplierCategories(),...supplierGroups(),...included])].sort((a,b)=>serviceLabel(a).localeCompare(serviceLabel(b),'es'));
+    return '<details class="included-services"><summary>Servicios incluidos en la oferta</summary><div class="service-options">'+available.map(key=>'<label><input type="checkbox" name="includedService" value="'+esc(key)+'"'+(included.has(key)?' checked':'')+'>'+esc(serviceLabel(key))+'</label>').join('')+'</div></details>';
+  }
+  if (['notes','conditions'].includes(key)) return item+'<textarea name="'+key+'" maxlength="4000" placeholder="'+esc(label)+'">'+esc(value)+'</textarea></label>';
   const type = key==='content'?'file':numeric.includes(key)?'number':['date','deadline'].includes(key)?'date':key==='time'?'time':'text';
   const required = key==='name'||key==='amount'||key==='content'||key==='date'&&['event','payment'].includes(kind);
-  return item+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'"'+(required?' required':'')+
-    (type==='number'?' min="0" step="'+(['headcount','capacity'].includes(key)?'1':'0.01')+'"':type==='text'?' maxlength="'+(key==='name'?160:4000)+'"':'')+'></label>';
+  const control='<input name="'+key+'" type="'+type+'" value="'+esc(value)+'" placeholder="'+esc(label)+'"'+(required?' required':'')+
+    (type==='number'?' min="0" step="'+(['headcount','capacity'].includes(key)?'1':'0.01')+'"':type==='text'?' maxlength="'+(key==='name'?160:4000)+'"':'')+'>';
+  if(type==='date'){
+    const inputId='edit-date-'+key;
+    return '<div><label class="field-legend" for="'+inputId+'">'+esc(label)+'</label>'+calendarControl(control.replace('<input ','<input id="'+inputId+'" '),esc(label.toLocaleLowerCase('es')))+'</div>';
+  }
+  return item+control+'</label>';
 }
 function open(title,html,mode,kind='',id='') {
-  dialog.innerHTML = '<h2 id="editor-title">'+esc(title)+'</h2><form id="edit-form" data-mode="'+mode+'" data-kind="'+kind+'" data-id="'+esc(id)+'">'+html+
-    '<p class="error" role="alert"></p><div class="actions"><button class="primary">'+(mode==='delete'||mode==='revoke'?'Confirmar':mode==='invite'?'Generar enlace':'Guardar')+'</button>'+btn('Cancelar','close')+'</div></form>';
   dialog.dataset.kind=kind;
-  dialog.showModal();
+  presentDialog(dialog,{id:'editor-title',text:esc(title)},html,
+    btn('Cancelar','close')+'<button class="primary">'+(mode==='delete'||mode==='revoke'?'Confirmar':mode==='invite'?'Generar enlace':'Guardar')+'</button>',
+    'id="edit-form" data-mode="'+mode+'" data-kind="'+kind+'" data-id="'+esc(id)+'"');
+}
+bindOptionPickers(dialog,{esc,getOptions:()=>current.editorOptions,async save(input){
+  const result=await api(base()+'/editor-options','POST',input);
+  current.editorOptions=result.options;
+  if(input.action==='delete'){
+    for(const item of current.records) if(item[input.key]===input.id) item[input.key]=input.replacement;
+  }
+  return result;
+}});
+const coverUrl=id=>id?base()+'/invitation-media/'+encodeURIComponent(id):'/editorial.webp';
+function gallery(selection){
+  const wedding=current.wedding;
+  const entries=[{id:'',name:'Fotografía predeterminada'},...(current.coverGallery??[]).filter(photo=>!photo.supplier||photo.id===current.cover?.venueId||photo.id===selection).map(photo=>({...photo,name:photo.supplier?'Fotografía del espacio':'Fotografía personal'}))];
+  if(wedding.coverId&&!entries.some(photo=>photo.id===wedding.coverId)) entries.push({id:wedding.coverId,name:'Fotografía actual'});
+  const manage=current.role==='owner';
+  return '<div class="cover-gallery">'+entries.map(photo=>'<div class="cover-thumb"><button type="button" data-select-cover="'+esc(photo.id)+'" aria-label="'+esc(photo.name)+'" aria-pressed="'+(photo.id===selection)+'"><img alt="" src="'+esc(coverUrl(photo.id))+'"></button>'+
+    (photo.id&&!photo.supplier&&manage?'<button type="button" class="cover-remove" data-remove-cover="'+esc(photo.id)+'" aria-label="Eliminar fotografía personal">×</button>':'')+'</div>').join('')+
+    (manage?fileControl('data-cover-upload aria-label="Añadir fotografía" accept="image/jpeg,image/png,image/webp"','<span aria-hidden="true">＋</span><span class="sr-only">Añadir fotografía</span>','add-cover'):'')+'</div>';
+}
+function showGallery(form,selection){
+  form.elements.coverId.value=selection;
+  form.querySelector('[data-gallery]').innerHTML=gallery(selection);
+}
+async function addCover(file,supplier=''){
+  const media=await uploadPrivatePhoto(base(),file);
+  try{
+    current.coverGallery=await api(base()+'/cover-gallery','POST',{media,supplier,authorized:!!supplier});
+    return media;
+  }catch(error){await api(base()+'/private-media/'+media,'DELETE').catch(()=>{});throw error;}
 }
 function edit(kind,id,seed='') {
   const item = kind==='wedding' && id ? current.wedding : list(kind).find(r=>r.id===id) ?? {supplier:seed,category:category||'Pazo',state:'Pendiente',rsvp:'Pendiente'};
   const field=key=>formField(kind,key,fields[kind][key],item[key]);
   const row=(...keys)=>'<div class="modal-row">'+keys.map(field).join('')+'</div>';
   let html='<div class="form-grid">'+Object.entries(fields[kind]).filter(([key])=>!(kind==='file'&&key==='name')&&key!=='coverId').map(([key])=>field(key)).join('')+'</div>';
-  if(kind==='task'){
-    const choices=[...new Set([...supplierCategories(),...(current.taskCategories??[]),...list('task').map(task=>task.category)])].sort((a,b)=>a.localeCompare(b,'es'));
-    html='<div class="compact-modal">'+row('name')+'<div class="modal-row">'+field('phase')+
-      '<label>Categoría<select name="category">'+options([...pairs(choices),['__new','Nueva categoría']],item.category)+'</select></label></div>'+
-      '<div class="modal-row" data-category-entry hidden><label>Nombre de la categoría<input name="newCategory" maxlength="80"></label>'+btn('Confirmar','task-category')+'</div>'+row('date')+row('notes')+'</div>';
-  }
-  if(kind==='event') html='<div class="compact-modal">'+row('name','eventType')+row('date','time')+
-    '<label>Lugar<input name="place" list="event-places" autocomplete="off" value="'+esc(item.place)+'"></label><datalist id="event-places"></datalist>'+row('notes')+'</div>';
-  if(kind==='wedding'&&id){
-    const places=list('supplier').filter(s=>s.category==='Pazo');
-    html+='<fieldset><legend>Fotografía de portada</legend><label>Origen<select name="coverMode"><option value="keep">Conservar la actual</option><option value="default">Restaurar la predeterminada</option><option value="custom">Subir foto personal</option><option value="venue">Subir foto autorizada del espacio</option></select></label>'+
-      (places.length?'<label>Espacio<select name="coverVenue">'+options(pairs(places.map(s=>s.name)))+'</select></label>':'')+
-      '<label>Archivo JPEG, PNG o WebP hasta 2 MB<input type="file" name="coverFile" accept="image/jpeg,image/png,image/webp"></label><label><input type="checkbox" name="coverAuthorized"> Tengo permiso para usar la fotografía del espacio</label></fieldset>';
+  if(kind==='task') html='<div class="compact-modal">'+row('name')+row('phase','category')+row('date')+row('notes')+'</div>';
+  if(kind==='event') html='<div class="compact-modal">'+row('name')+row('eventType')+row('date','time')+
+    '<label><span class="field-legend">Lugar</span><input name="place" placeholder="Municipio o dirección" list="event-places" autocomplete="off" value="'+esc(item.place)+'"></label><datalist id="event-places"></datalist>'+row('notes')+'</div>';
+  if(kind==='wedding'){
+    const selection=current?.cover?.id??item.coverId??'';
+    html='<div class="compact-modal">'+row('name')+row('place','date')+row('limit','headcount')+
+      (id?'<fieldset class="cover-field"><legend>Fotografías de portada</legend><input type="hidden" name="coverId" value="'+esc(selection)+'"><input type="hidden" name="coverManual" value=""><div data-gallery>'+gallery(selection)+'</div></fieldset>':'')+'</div>';
   }
   open((id?'Editar ':'Añadir ')+labels[kind].toLowerCase(),html,'save',kind,id);
 }
@@ -399,9 +440,16 @@ async function submit(form) {
     const {link} = await api(base()+'/access','POST',values);
     access = await api(base()+'/access');
     render();
-    dialog.innerHTML = '<h2 id="editor-title">Enlace privado de invitación</h2><p>Compártelo con la persona invitada. Caduca en siete días y se usa una sola vez.</p>'+
-      '<label>Enlace<input id="invitation-link" readonly value="'+esc(link)+'"></label><div class="actions">'+btn('Copiar enlace','copy')+btn('Cerrar','close')+'</div>';
+    presentDialog(dialog,{id:'editor-title',text:'Enlace privado de invitación'},'<p>Compártelo con la persona invitada. Caduca en siete días y se usa una sola vez.</p><label>Enlace<input id="invitation-link" readonly value="'+esc(link)+'"></label>',btn('Cerrar','close')+btn('Copiar enlace','copy'));
     return;
+  }
+  if(mode==='required-services'){
+    await api(base()+'/wedding-preferences','PUT',{requiredServices:new FormData(form).getAll('service')});
+    dialog.close();await load();return;
+  }
+  if(mode==='venue-photo'){
+    if(!values.authorized) throw Error('Confirma que tienes permiso para utilizar esta imagen.');
+    await addCover(values.photo,id);dialog.close();await load();flash('Fotografía del espacio guardada.');return;
   }
   if(mode==='supplier-commit'){
     const item=list('supplier').find(supplier=>supplier.id===id);
@@ -413,28 +461,19 @@ async function submit(form) {
   else {
     for (const key of numeric) if (key in values) values[key] = values[key]==='' ? null : Number(values[key]);
     if (kind==='task'){
-      if(values.category==='__new') throw Error('Confirma la nueva categoría antes de guardar.');
+
       values.done=list('task').find(item=>item.id===id)?.done??false;
     }
-    if (kind==='wedding') values.fromRsvp = values.fromRsvp==='on';
+
+    if (kind==='supplier') values.includes=new FormData(form).getAll('includedService').join('\n');
     if (kind==='scenario') values.choices = Object.fromEntries(Object.entries(values).filter(([key,value])=>key.startsWith('choice:') && value).map(([key,value])=>[key.slice(7),value]));
     if (kind==='file') {
       values.name = values.content.name;
       values.content = await readFile(values.content);
     }
     if (kind==='wedding') {
-      if(id){
-        values.coverId=values.coverMode==='default'?'':current.wedding.coverId;
-        if(['venue','custom'].includes(values.coverMode)){
-          if(values.coverMode==='venue'&&(!values.coverVenue||values.coverAuthorized!=='on')) throw Error('Selecciona el espacio y confirma el permiso de uso.');
-          const file=values.coverFile;
-          if(!file?.size||file.size>2*1024*1024) throw Error('Elige una fotografía de hasta 2 MB.');
-          const result=await fetch(base()+'/private-media',{method:'POST',headers:{'Content-Type':file.type},body:file});
-          const uploaded=await result.json();
-          if(!result.ok) throw Error(uploaded.error);
-          values.coverId=uploaded.id;
-        }
-      }
+      if(id&&values.coverManual==='yes') values.coverManual=true;
+      else {delete values.coverId;delete values.coverManual;}
       const result = await api(id?base():'/api/weddings',id?'PUT':'POST',values);
       if (!id) {tab='Inicio';category='';scenario='';}
       dialog.close();
@@ -485,13 +524,17 @@ async function action({action,id,kind}) {
     if (tab==='Accesos') access=await api(base()+'/access');
     render(); document.querySelector('#main').focus(); return;
   }
-  if(action==='task-category'){
-    const form=dialog.querySelector('form');
-    const result=await api(base()+'/task-categories','POST',{name:form.elements.newCategory.value});
-    current.taskCategories=result.categories;
-    const select=form.elements.category;
-    if(![...select.options].some(option=>option.value===result.name)) select.add(new Option(result.name,result.name),select.options.length-1);
-    select.value=result.name;form.querySelector('[data-category-entry]').hidden=true;select.focus();return;
+  if(action==='required-services'){
+    const services=[...new Set([...supplierCategories(),...supplierGroups(),...(current.wedding.requiredServices??'').split(/\n|;/).map(value=>value.trim()).filter(Boolean)])];
+    const active=new Set((current.wedding.requiredServices??'').split(/\n|;/).map(value=>value.trim()));
+    return open('Servicios necesarios','<div class="service-options">'+services.sort((a,b)=>serviceLabel(a).localeCompare(serviceLabel(b),'es')).map(key=>'<label><input type="checkbox" name="service" value="'+esc(key)+'"'+(active.has(key)?' checked':'')+'>'+esc(serviceLabel(key))+'</label>').join('')+'</div>','required-services');
+  }
+  if(action==='venue-photo'){
+    const photos=current.coverGallery.filter(photo=>photo.supplier===id);
+    return open('Fotografía del espacio',fileControl('name="photo" required accept="image/jpeg,image/png,image/webp"','Elegir fotografía')+
+      '<label class="inline-check"><input type="checkbox" name="authorized" required> Tengo permiso para usar esta fotografía</label>'+
+      (photos.length?'<div class="cover-gallery">'+photos.map(photo=>'<div class="cover-thumb"><img src="'+esc(coverUrl(photo.id))+'" alt="Fotografía del espacio"><button type="button" data-remove-cover="'+esc(photo.id)+'" class="cover-remove" aria-label="Retirar fotografía del espacio">×</button></div>').join('')+'</div>':''),
+      'venue-photo','supplier',id);
   }
   if (action==='new') return edit(kind,'',id);
   if (action==='edit') return edit(kind,kind==='wedding'?current.wedding.id:id);
@@ -531,6 +574,30 @@ document.addEventListener('click',async event=>{
   try {await action(button.dataset);} catch(error) {flash(error.message);}
   finally {button.disabled=false;}
 });
+dialog.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-select-cover],[data-remove-cover]'),form=button?.form;
+  if(!form) return;
+  if(button.hasAttribute('data-select-cover')){
+    form.elements.coverManual.value='yes';
+    const selection=button.dataset.selectCover;
+    showGallery(form,selection);
+    [...form.querySelectorAll('[data-select-cover]')].find(item=>item.dataset.selectCover===selection)?.focus();
+    return;
+  }
+  if(!confirm(form.dataset.mode==='venue-photo'?'¿Retirar esta fotografía del espacio?':'¿Eliminar esta fotografía personal?')) return;
+  try{
+    const id=button.dataset.removeCover;
+    current.coverGallery=await api(base()+'/cover-gallery/'+id,'DELETE');
+    if(current.wedding.coverId===id) current.wedding.coverId='';
+    if(current.cover.id===id||current.cover.venueId===id){
+      const updated=await api(base());
+      current.cover=updated.cover;
+      if(form.dataset.mode!=='venue-photo') render();
+    }
+    if(form.dataset.mode==='venue-photo'){button.closest('.cover-thumb').remove();return;}
+    showGallery(form,form.elements.coverId.value===id?'':form.elements.coverId.value);
+  }catch(error){form.querySelector('.error').textContent=error.message;}
+});
 let postalPlaces;
 document.addEventListener('input',async event=>{
   if(event.target.name!=='place'||event.target.list?.id!=='event-places') return;
@@ -551,12 +618,20 @@ document.addEventListener('toggle',event=>{
   if(phase) event.target.open?collapsedPhases.delete(phase):collapsedPhases.add(phase);
 },true);
 document.addEventListener('change',async event=>{
-  const {id,value,dataset,name}=event.target;
+  const {id,value,dataset}=event.target;
   try {
-    if(name==='category'&&event.target.form?.dataset.kind==='task'){
-      const entry=event.target.form.querySelector('[data-category-entry]');
-      entry.hidden=value!=='__new';
-      if(!entry.hidden) entry.querySelector('input').focus();
+    if(event.target.matches('[data-cover-upload]')&&event.target.files[0]){
+      const form=event.target.form;
+      event.target.disabled=true;
+      try{
+        const selected=await addCover(event.target.files[0]);
+        if(form.isConnected){form.elements.coverManual.value='yes';showGallery(form,selected);}
+      }catch(error){form.querySelector('.error').textContent=error.message;}
+      finally{event.target.disabled=false;}
+    }
+    if(id==='attendance-basis'){
+      await api(base()+'/wedding-preferences','PUT',{fromRsvp:value==='confirmed'});
+      await load();document.querySelector('#attendance-basis')?.focus();
     }
     if(dataset.taskCheck){
       const task=list('task').find(item=>item.id===dataset.taskCheck);

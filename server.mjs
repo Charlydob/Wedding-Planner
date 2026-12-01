@@ -189,7 +189,7 @@ function validate(kind,input) {
     if (data.external) check(['Sí','No','Desconocido'].includes(data.external),'Indica si admite catering externo.');
     if (committedStates.includes(supplierState(data))) check(data.contract != null,'Indica el importe acordado con IVA, aunque sea 0.');
   }
-  if (kind === 'task') check(phases.includes(data.phase) && typeof data.category==='string' && data.category.length<=80,'Selecciona fase y categoría.');
+  if (kind === 'task') check(typeof data.phase==='string' && data.phase.length<=80 && typeof data.category==='string' && data.category.length<=80,'Selecciona fase y categoría.');
   if (kind === 'event') check(data.date,'La fecha es obligatoria.');
   if (kind === 'guest') check(rsvp.includes(data.rsvp),'Selecciona el RSVP.');
   if (kind === 'payment') check(data.amount > 0 && data.date && data.supplier,'Indica proveedor, fecha e importe positivo.');
@@ -240,6 +240,23 @@ function clearAlternatives(w,id) {
 }
 const setting = (w,key,fallback) => JSON.parse(get('SELECT data FROM wedding_settings WHERE wedding=? AND key=?',w,key)?.data ?? JSON.stringify(fallback));
 const saveSetting = (w,key,data) => run('INSERT INTO wedding_settings VALUES(?,?,?) ON CONFLICT(wedding,key) DO UPDATE SET data=excluded.data',w,key,JSON.stringify(data));
+const optionDefaults={category:categories,phase:phases,eventType:['Evento','Cita','Visita']};
+const weddingData=w=>JSON.parse(get('SELECT data FROM weddings WHERE id=?',w).data);
+const updateWedding=(w,data)=>run('UPDATE weddings SET data=? WHERE id=?',JSON.stringify(data),w);
+const coverOptions=w=>setting(w,'cover-gallery',[]);
+function weddingOptions(w,items=records(w).map(unpack)){
+  const overrides=setting(w,'editor-options',{});
+  return Object.fromEntries(Object.entries(optionDefaults).map(([key,defaults])=>{
+    const labels=new Map([...new Set([...defaults,...(key==='category'?setting(w,'task-categories',[]):[]),...items.map(item=>item[key]).filter(Boolean)])].map(value=>[value,value]));
+    for(const [id,label] of Object.entries(overrides[key]??{})) label===null?labels.delete(id):labels.set(id,label);
+    return [key,[...labels].map(([id,name])=>({id,name}))];
+  }));
+}
+function resolvedCover(w,data,items){
+  const venue=coverOptions(w).findLast(cover=>cover.supplier&&items.some(item=>item.id===cover.supplier&&item.kind==='supplier'&&item.category==='Pazo'&&['Contratado','Pagado'].includes(supplierState(item))));
+  const automatic=data.coverManual===false||(!data.coverId&&!data.coverManual);
+  return {id:automatic?venue?.id??'':data.coverId??'',venueId:venue?.id??'',automatic};
+}
 function weddingRooms(w){
   const blank={name:'Salón',items:[],assignments:[],reference:'',rev:0,individual:true};
   const set=setting(w,'room-set',{active:'original',plans:{original:setting(w,'room',blank)}});
@@ -309,6 +326,8 @@ const staticFiles = {
   '/catalog.js':['catalog.js','text/javascript; charset=utf-8'],
   '/places.json':['places.json','application/json; charset=utf-8'],
   '/room-art.js':['room-art.js','text/javascript; charset=utf-8'],
+  '/interface.js':['interface.js','text/javascript; charset=utf-8'],
+  '/editor-options.js':['editor-options.js','text/javascript; charset=utf-8'],
   '/room-atlas.webp':['room-atlas.webp','image/webp'], '/pazo.webp':['pazo.webp','image/webp'],
   '/room.js':['room.js','text/javascript; charset=utf-8'], '/room-data.js':['room-data.js','text/javascript; charset=utf-8'],
   '/invitation.js':['invitation.js','text/javascript; charset=utf-8'],
@@ -651,17 +670,115 @@ async function handle(req,res) {
         guest.seating=[...seats].filter(([key])=>key===guest.id||key.startsWith(guest.id+':')).map(([person,seat])=>({person,...seat}));
       }
     }
-    return send({wedding:unpack(get('SELECT * FROM weddings WHERE id=?',w)), role:member.role,
+    const wedding={...weddingData(w),id:w};
+    return send({wedding,cover:resolvedCover(w,wedding,items),coverGallery:coverOptions(w),editorOptions:weddingOptions(w,items),role:member.role,
       guestColumns:setting(w,'guests',[]),taskCategories:setting(w,'task-categories',[]),
       records:items,
       activity:all('SELECT kind,operation,name,response,created FROM activity WHERE wedding=? ORDER BY id DESC LIMIT 12',w)});
   }
   if (!kind && method === 'PUT') {
-    const data = validate('wedding',await scopedBody());
+    const input=await scopedBody();
+    const previous=weddingData(w);
+    const data = validate('wedding',input);
+    for(const key of ['fromRsvp','requiredServices','coverId','coverManual']) if(previous[key]!==undefined && !(key in input)) data[key]=previous[key];
+    if('coverManual' in input) data.coverManual=input.coverManual===true;
     if(data.coverId) check(get("SELECT 1 FROM invitation_media WHERE wedding=? AND id=? AND mime LIKE 'image/%'",w,data.coverId),'Fotografía no disponible.');
     if (get("SELECT json_extract(data,'$.demo') AS demo FROM weddings WHERE id=?",w).demo) data.demo = true;
     run('UPDATE weddings SET data=? WHERE id=?',JSON.stringify(data),w);
     return send({ok:true});
+  }
+  if(kind==='editor-options'&&method==='POST'){
+    const {key,action,id,name,replacement}=await scopedBody();
+    check(Object.hasOwn(optionDefaults,key)&&['add','rename','delete'].includes(action),'Opción inválida.');
+    return send(tx(()=>{
+      const entries=weddingOptions(w)[key], overrides=setting(w,'editor-options',{});
+      const changes=new Map(Object.entries(overrides[key]??{}));
+      if(action!=='add') check(entries.some(entry=>entry.id===id),'La opción ya no está disponible.');
+      let selected=id;
+      if(action==='delete'){
+        const rows=records(w), affected=rows.filter(row=>unpack(row)[key]===id);
+        check(entries.some(entry=>entry.id!==id),'Debe quedar al menos una opción.');
+        const valid=entries.some(entry=>entry.id===replacement&&entry.id!==id);
+        check(!affected.length||valid,'Selecciona un destino para los registros en uso.');
+        if(key==='category'){
+          const remap=value=>value===id?(valid?replacement:''):value.startsWith(id+' / ')?(valid?replacement+value.slice(id.length):''):value;
+          const suppliers=rows.filter(row=>row.kind==='supplier').map(unpack);
+          const keys=suppliers.filter(s=>committedStates.includes(supplierState(s))).map(s=>remap(serviceKey(s)));
+          check(new Set(keys).size===keys.length,'Hay compromisos para el mismo servicio. Resuélvelos en Proveedores antes de reasignar.');
+          const catalogKeys=suppliers.filter(s=>s.catalogId).map(s=>JSON.stringify([s.catalogId,remap(serviceKey(s))]));
+          check(new Set(catalogKeys).size===catalogKeys.length,'Se duplicaría una opción del catálogo. Revisa los proveedores antes de reasignar.');
+          const required=weddingData(w).requiredServices;
+          const dependent=typeof required==='string'&&required.split(/\n|;/).some(value=>remap(value.trim())==='');
+          const packages=suppliers.some(s=>includedServices(s).some(value=>remap(value)===''));
+          check(!dependent&&!packages,'Selecciona un destino para los servicios y paquetes que usan esta categoría.');
+          const wedding=weddingData(w);
+          if(wedding.requiredServices) updateWedding(w,{...wedding,requiredServices:wedding.requiredServices.split(/\n|;/).map(value=>remap(value.trim())).filter(Boolean).join('\n')});
+          for(const entry of rows){
+            const data=JSON.parse(entry.data);
+            if(data.includes) data.includes=includedServices(data).map(remap).filter(Boolean).join('\n');
+            if(data.choices){
+              const choices=new Map();
+              for(const [value,provider] of Object.entries(data.choices)){
+                const next=remap(value);
+                check(next&&!choices.has(next),'Hay alternativas para ambos servicios en un escenario. Revisa el escenario antes de reasignar.');
+                choices.set(next,provider);
+              }
+              data.choices=Object.fromEntries(choices);
+            }
+            if(data.category===id) data.category=replacement;
+            check(entry.kind!=='supplier'||!includedServices(data).includes(serviceKey(data)),'La reasignación incluye un servicio dentro de sí mismo.');
+            if(JSON.stringify(data)!==entry.data) run('UPDATE records SET data=? WHERE wedding=? AND id=?',JSON.stringify(data),w,entry.id);
+          }
+        }else for(const row of affected){
+          const data=JSON.parse(row.data);data[key]=replacement;
+          run('UPDATE records SET data=? WHERE wedding=? AND id=?',JSON.stringify(data),w,row.id);
+        }
+        changes.set(id,null);selected=valid?replacement:'';
+      }else{
+        check(typeof name==='string'&&name.trim()&&name.length<=80&&!/[;/]/.test(name),'Introduce un nombre de hasta 80 caracteres sin barras ni punto y coma.');
+        check(!entries.some(entry=>entry.id!==id&&normalize(entry.name)===normalize(name)),'Ya hay una opción con ese nombre.');
+        check(action!=='add'||entries.length<100,'Se ha alcanzado el límite de opciones.');
+        selected=action==='add'?randomUUID():id;
+        changes.set(selected,name.trim());
+      }
+      overrides[key]=Object.fromEntries(changes);
+      saveSetting(w,'editor-options',overrides);
+      return {id:selected,options:weddingOptions(w)};
+    }));
+  }
+  if(kind==='wedding-preferences'&&method==='PUT'){
+    const input=await scopedBody(),data=weddingData(w);
+    if(typeof input.fromRsvp==='boolean') data.fromRsvp=input.fromRsvp;
+    if(Array.isArray(input.requiredServices)){
+      check(input.requiredServices.length<=100&&input.requiredServices.every(value=>typeof value==='string'&&value.length<=162),'Servicios inválidos.');
+      data.requiredServices=[...new Set(input.requiredServices)].join('\n');
+    }
+    updateWedding(w,data);return send({ok:true});
+  }
+  if(kind==='cover-gallery'){
+    if(member.role!=='owner') fail(403,'Solo el propietario gestiona las fotografías de portada.');
+    if(method==='POST'){
+      const {media,supplier,authorized}=await scopedBody();
+      check(typeof media==='string'&&get("SELECT 1 FROM invitation_media JOIN private_media USING(id) WHERE wedding=? AND id=? AND mime LIKE 'image/%'",w,media),'Fotografía no disponible.');
+      if(supplier) check(authorized===true&&typeof supplier==='string'&&record(w,supplier,'supplier')&&unpack(record(w,supplier,'supplier')).category==='Pazo','Confirma que tienes permiso para usar la foto de este espacio.');
+      return send(tx(()=>{
+        const gallery=coverOptions(w);
+        check(gallery.length<16,'Puedes conservar hasta 16 fotografías de portada.');
+        check(!gallery.some(cover=>cover.id===media),'La fotografía ya está en la galería.');
+        gallery.push({id:media,...(supplier?{supplier}:{})});saveSetting(w,'cover-gallery',gallery);
+        return gallery;
+      }));
+    }
+    if(method==='DELETE'&&id) return send(tx(()=>{
+      const data=weddingData(w),gallery=coverOptions(w);
+      check(gallery.some(cover=>cover.id===id)||data.coverId===id,'Fotografía no disponible.');
+      const next=gallery.filter(cover=>cover.id!==id);
+      saveSetting(w,'cover-gallery',next);
+      if(data.coverId===id) updateWedding(w,{...data,coverManual:data.coverManual??true,coverId:''});
+      if(!get("SELECT 1 FROM records WHERE wedding=? AND kind='guest' AND (json_extract(data,'$.photoId')=? OR EXISTS (SELECT 1 FROM json_each(data,'$.party') WHERE json_extract(value,'$.photoId')=?))",w,id,id))
+        run('DELETE FROM invitation_media WHERE wedding=? AND id=? AND id IN (SELECT id FROM private_media)',w,id);
+      return next;
+    }));
   }
   if(['room-menu','room-photo'].includes(kind)&&id&&method==='PUT'){
     const {menu,photoId}=await scopedBody();
@@ -778,7 +895,8 @@ async function handle(req,res) {
     }
     if(method==='DELETE'&&id){
       if(get("SELECT 1 FROM records WHERE wedding=? AND kind='guest' AND (json_extract(data,'$.photoId')=? OR EXISTS (SELECT 1 FROM json_each(data,'$.party') WHERE json_extract(value,'$.photoId')=?))",w,id,id)) fail(409,'Retira la fotografía de la persona antes de borrarla.');
-      if(get("SELECT 1 FROM weddings WHERE id=? AND json_extract(data,'$.coverId')=?",w,id)) fail(409,'Cambia la portada antes de borrar esta fotografía.');
+      if(coverOptions(w).some(cover=>cover.id===id)||get("SELECT 1 FROM weddings WHERE id=? AND json_extract(data,'$.coverId')=?",w,id))
+        fail(409,'Retira la fotografía desde la galería de portada.');
       if(get("SELECT 1 FROM guest_invites WHERE wedding=? AND (json_extract(data,'$.photoId')=? OR json_extract(data,'$.videoId')=?)",w,id,id)) fail(409,'Retira el archivo de las invitaciones publicadas antes de borrarlo.');
       if(!run('DELETE FROM invitation_media WHERE wedding=? AND id=?',w,id).changes) fail(404,'Medio no disponible.');
       return send({ok:true});
@@ -896,6 +1014,15 @@ async function handle(req,res) {
     return send(tx(()=>{
       const data = kind==='guest' ? guestPatch(input,id&&record(w,id,kind)?unpack(record(w,id,kind)):{},setting(w,'guests',[]),check) : validate(kind,input);
       const previous = id && record(w,id,kind);
+      if(kind==='task'||kind==='event'||kind==='supplier'){
+        const overrides=setting(w,'editor-options',{});
+        const known=weddingOptions(w);
+        for(const key of Object.keys(optionDefaults).filter(key=>data[key])){
+          const value=data[key], registered=known[key].some(entry=>entry.id===value);
+          const privateId=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+          check(registered||(!privateId&&key!=='phase'&&!Object.hasOwn(overrides[key]??{},value)),'Una opción ya no está disponible. Vuelve a abrir el formulario.');
+        }
+      }
       if (id && !previous) fail(404,'Registro inexistente.');
       if (data.supplier) check(record(w,data.supplier,'supplier'),'El proveedor debe pertenecer a esta boda.');
       if (kind === 'scenario') {
