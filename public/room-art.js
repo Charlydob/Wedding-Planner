@@ -1,4 +1,6 @@
 import { roomObjects } from './room-data.js';
+import {seatChair,tableLabel,tableSeats} from './seating.js';
+import {floorMaps} from './floor-materials.js';
 import {ringCentroid,wallEnds,zoneColors} from './plan-geometry.js';
 
 const cells=['round','rect','chair','floral','floor','wall','door','window','plant','light','dance','decor'];
@@ -8,6 +10,10 @@ export function roomPainter(canvas,onReady){
   const atlas=new Image();
   atlas.onload=onReady;
   atlas.src='/room-atlas.webp';
+  const textures={};
+  for(const [kind,src] of Object.entries(floorMaps)){
+    const image=new Image();image.onload=()=>{const pattern=pen.createPattern(image,'repeat');pattern?.setTransform?.(new DOMMatrix().scale(145/image.width));textures[kind]=pattern;onReady();};image.src=src;
+  }
 
   function sprite(key,x,y,w,h){
     if(!atlas.naturalWidth) return;
@@ -30,7 +36,9 @@ export function roomPainter(canvas,onReady){
   function zone(zone,selected){
     const {points,kind,name}=zone,center=ringCentroid(points);
     pen.save();pen.beginPath();points.forEach((p,i)=>i?pen.lineTo(p.x*50,p.y*50):pen.moveTo(p.x*50,p.y*50));pen.closePath();
-    pen.globalAlpha=.78;pen.fillStyle=zoneColors[kind];pen.fill();pen.globalAlpha=1;
+    pen.globalAlpha=.82;pen.fillStyle=zoneColors[kind];pen.fill();
+    if(textures[kind]){pen.globalAlpha=.23;pen.fillStyle=textures[kind];pen.fill();}
+    pen.globalAlpha=1;
     pen.strokeStyle=selected?'#9b523e':'#9b8877';pen.lineWidth=selected?5:2;pen.setLineDash(selected?[]:[8,5]);pen.stroke();
     pen.font='600 19px system-ui';pen.textAlign='center';pen.textBaseline='middle';pen.fillStyle='#54342a';
     pen.fillText(name,center.x*50,center.y*50,Math.max(48,(Math.max(...points.map(p=>p.x))-Math.min(...points.map(p=>p.x)))*43));pen.restore();
@@ -46,19 +54,18 @@ export function roomPainter(canvas,onReady){
     const key=type==='table'&&shape!=='round'?'rect':roomObjects[type].asset;
     pen.save();pen.translate(x,y);pen.rotate(object.angle*Math.PI/180);
     if(type==='table'){
-      const count=Math.min(capacity,16);
-      const radiusX=w*.56,radiusY=h*.53;
-      for(let i=0;i<count;i++){
-        const angle=i*Math.PI*2/count;
-        pen.save();pen.translate(Math.cos(angle)*radiusX,Math.sin(angle)*radiusY);
-        pen.rotate(angle+Math.PI/2);sprite('chair',-21,-22,42,44);pen.restore();
+      for(const seat of tableSeats(object)){
+        pen.save();pen.translate(seat.x,seat.y);pen.rotate(seat.angle*Math.PI/180);
+        if(atlas.naturalWidth) sprite('chair',-seatChair.width/2,-seatChair.depth/2,seatChair.width,seatChair.depth);
+        else{pen.fillStyle='#b78766';pen.fillRect(-seatChair.width/2,-seatChair.depth/2,seatChair.width,seatChair.depth);}
+        pen.restore();
       }
     }
     if(atlas.naturalWidth){
       if(type==='floor'){
         pen.fillStyle='#e9e0d4';pen.fillRect(-w/2,-h/2,w,h);
       }else{
-        const factor=type==='table'?1.08:1;
+        const factor=1;
         sprite(key,-w*factor/2,-h*factor/2,w*factor,h*factor);
       }
     }else{
@@ -74,7 +81,7 @@ export function roomPainter(canvas,onReady){
     if(type!=='table') return;
     const size=Math.max(8,Math.min(12*worldPerScreen,w*.20,h*.25));
     pen.font='650 '+size+'px system-ui';pen.textAlign='center';pen.textBaseline='middle';
-    const occupancy=used+'/'+capacity,label=object.name.match(/^Mesa (\d+)$/)?.[1]??object.name;
+    const occupancy=used+'/'+capacity,label=tableLabel(object);
     const labelWidth=Math.min(w*.80,Math.max(pen.measureText(label).width,pen.measureText(occupancy).width)+size*.58);
     if(labelWidth<9||size/worldPerScreen<5) return;
     pen.fillStyle='#fffaf1c9';pen.beginPath();pen.roundRect(x-labelWidth/2,y-size*1.1,labelWidth,size*2.2,size*.32);pen.fill();

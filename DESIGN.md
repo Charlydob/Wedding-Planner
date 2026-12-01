@@ -15,3 +15,7 @@ La vista de construcción conserva la ilustración de papelería y utiliza una e
 ## Iteración 14 · Herramientas de organización
 
 La navegación de Organización ocupa el mismo espacio en sus tres secciones. Los diálogos usan papel liso, bordes finos y títulos editoriales. El lienzo muestra superficies neutras y zonas diferenciadas por uso. Se conserva el mobiliario de planos existentes. Las herramientas de dibujo sirven para líneas y superficies editables, con tiradores propios para los extremos de muros y una acción de retirada junto al objeto.
+
+## Iteración 15 · Organización de mesas
+
+La barra de acciones tiene posiciones fijas y no depende del título ni del nombre del recinto. Un mismo asiento numerado se representa en plano, escena y lista. Los materiales reales se aplican por uso de zona con mapas ligeros. El informe para catering comienza con cantidades agregadas y muestra las columnas concretas antes de generar el archivo.

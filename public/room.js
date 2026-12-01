@@ -3,7 +3,9 @@ import {roomPainter,sceneOrder,storyRoom} from './room-art.js';
 import {confirmAction,fileControl,presentDialog,uploadPrivatePhoto} from './interface.js';
 import {editWallGeometry,length,pointInRing,projectPoint,rectPolygon,ringArea,setWallEnds,snapPoint,wallEnds,zoneKinds} from './plan-geometry.js';
 import {touchDown,touchUp,isTap,resizeTable,bbox} from './plan-gestures.js';
-import {guestColumns,exportCsv} from './guest-data.js';
+import {guestColumns} from './guest-data.js';
+import {assignSeatNumbers,initials,moveSeat,seatWorld,tableLabel,tableSeats} from './seating.js';
+import {openCatering} from './catering-dialog.js';
 export {weddingAttendance} from './room-data.js';
 
 export async function bindRoom({current,api,base,esc,flash,writable}) {
@@ -22,12 +24,12 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     Object.assign(layout,{referenceBox:null,provenance:null},upgrade(await getLayout()));saved=saveMark();
     venue=layout.venue??'';resetCamera();updateStatus();
     setTool('');selection.clear();multiple=false;root.querySelector('[data-multi]')?.setAttribute('aria-pressed','false');
-    history.length=0;future.length=0;adding=false;selected='';picked.clear();inspector=true;
-    root.querySelector('[data-room-caption]').textContent=layout.name;
+    history.length=0;future.length=0;syncHistory();seatFrom=0;adding=false;selected='';picked.clear();inspector=true;
+
     drawSelector();image();panels();viewer?.update(layout);viewer?.fit();
   }
   if(!root.isConnected) return;
-  let venue=layout.venue??'', viewer, sceneMode='2d', fit={x:0,y:0,w:1000,h:650}, camera={...fit}, saveTimer, saving, persistenceError='', outline=[], calibration=[], tool='', ghost=[], lock=false, activeExport=false;
+  let venue=layout.venue??'', viewer, sceneMode='2d', fit={x:0,y:0,w:1000,h:650}, camera={...fit}, saveTimer, saving, persistenceError='', outline=[], calibration=[], tool='', ghost=[], lock=false, rotateScene=false, sceneGesture, activeExport=false;
   const selection=new Set();
   let multiple=false;
   const places=current.records.filter(record=>record.kind==='supplier'&&record.category==='Pazo');
@@ -47,47 +49,52 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       const x=plan.dimensions.width/20,y=plan.dimensions.length/13;
       plan.items=plan.items.map(item=>({...item,x:item.x*x,y:item.y*y,width:Math.max(6,item.width*x),height:Math.max(6,item.height*y)}));
     }
-    plan.metric=true;plan.perimeter??=[];plan.zones??=[];
+    plan.metric=true;plan.perimeter??=[];plan.zones??=[];assignSeatNumbers(plan);
     return plan;
   }
-  let seatEditor='',selected='',drag=null,background=null,zoom=1,search='',mode='organize',adding=false,view='photos',inspector=true,rangeStart=null;
+  let seatFrom=0, draggedSeat=0, selected='',drag=null,background=null,zoom=1,search='',mode='organize',adding=false,view='photos',inspector=true,rangeStart=null;
   const history=[], future=[];
   const drawing=()=>({items:layout.items,assignments:layout.assignments,dimensions:layout.dimensions,perimeter:layout.perimeter,zones:layout.zones,referenceBox:layout.referenceBox});
   const snapshot=()=>({...structuredClone(drawing()),reference:layout.reference});
   const saveMark=()=>({key:JSON.stringify({...drawing(),name:layout.name}),reference:layout.reference});
   const isSaved=()=>layout.reference===saved.reference&&saveMark().key===saved.key;
   let saved=saveMark();
-  function remember(){history.push(snapshot());if(history.length>40) history.shift();future.length=0;}
+  function syncHistory(){
+    const undo=root.querySelector('[data-undo]'),redo=root.querySelector('[data-redo]');
+    if(undo) undo.disabled=!history.length;if(redo) redo.disabled=!future.length;
+  }
+  function remember(){history.push(snapshot());if(history.length>40) history.shift();future.length=0;syncHistory();}
   function restore(from,to){
     if(!from.length) return;
-    to.push(snapshot());Object.assign(layout,from.pop());selected='';selection.clear();image();panels();
+    to.push(snapshot());Object.assign(layout,from.pop());if(!currentItem()&&!currentZone()) selected='';selection.clear();seatFrom=0;syncHistory();image();panels();
   }
   const picked=new Set();
   const options=(items,value,label)=>'<option value="">'+esc(label)+'</option>'+items.map(([id,name])=>
     '<option value="'+esc(id)+'"'+(id===value?' selected':'')+'>'+esc(name)+'</option>').join('');
-  const create=(type,x=layout.dimensions.width*25,y=layout.dimensions.length*25)=>({id:crypto.randomUUID(),type,name:roomTypes[type]+' '+(Math.max(0,...layout.items.filter(item=>item.type===type).map(item=>Number(item.name.match(/^Mesa (\\d+)$/)?.[1])||0))+1),
+  const create=(type,x=layout.dimensions.width*25,y=layout.dimensions.length*25)=>({id:crypto.randomUUID(),type,name:roomTypes[type]+' '+(Math.max(0,...layout.items.filter(item=>item.type===type).map(item=>Number(item.name.match(/^Mesa (\d+)$/)?.[1])||0))+1),
     x,y,width:roomObjects[type].size[0],height:roomObjects[type].size[1],angle:0,...(type==='table'?{shape:'round',capacity:8}:{})});
   const paletteButtons=entries=>entries.map(([type,label])=>'<button draggable="true" type="button" data-type="'+type+'"><span data-object="'+type+'" aria-hidden="true"></span>'+label+'</button>').join('');
   const tables=()=>layout.items.filter(item=>item.type==='table');
   const currentItem=()=>layout.items.find(item=>item.id===selected);
   const currentZone=()=>layout.zones.find(zone=>zone.id===selected);
-  root.innerHTML='<div class="room-top"><div><h1>Planos y mesas</h1><p class="sub">'+esc(current.wedding.place||current.wedding.name)+' · <span data-room-caption>'+esc(layout.name)+'</span></p></div><div class="actions">'+
-    '<button type="button" data-picture>Exportar plano</button><small class="room-save-status" aria-live="polite"></small>'+
-    (writable?'<button type="button" class="primary" data-save>Guardar plano</button>':'')+'</div></div>'+
+  const toolButton=(key,name,path)=>'<button type="button" class="icon-control" data-'+key+' title="'+name+'" aria-label="'+name+'"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+path+'"/></svg></button>';
+  root.innerHTML='<header class="room-top"><h1>Planos y mesas</h1><p class="sub" data-current-plan></p></header>'+
     '<nav class="room-tabs" aria-label="Herramientas del salón"><button type="button" data-mode="organize" aria-pressed="true">Organización</button>'+
     (writable?'<button type="button" data-mode="design" aria-pressed="false">Diseño</button>':'')+'<button type="button" data-focus-options>Distribuciones</button></nav>'+
-    '<div class="room-resource-bar"><div class="room-view-tabs" aria-label="Vista del plano"><button type="button" data-view="2d" aria-pressed="true">Plano 2D</button><button type="button" data-view="3d" aria-pressed="false">Vista 3D</button></div><span data-current-plan></span></div><div class="room-library-host"></div><div class="room-workbench"><div class="room-main"><div class="room-stage" data-zoom="1"><div class="room-viewport">'+
-    '<canvas width="1000" height="650" class="room-canvas" aria-label="Plano de distribución. También puedes elegir elementos en la lista." tabindex="0"></canvas><div class="room-3d" hidden></div></div>'+
-    '<button type="button" class="room-remove-on-plan" data-delete-item aria-label="Eliminar elemento seleccionado" hidden>×</button><div class="room-stage-tools"><button type="button" class="icon-control" data-zoom-in aria-label="Ampliar plano">+</button><button type="button" class="icon-control" data-zoom-out aria-label="Reducir plano">−</button><button type="button" class="icon-control" data-zoom-reset aria-label="Restablecer escala">⛶</button></div><div class="room-stage-tools room-tools-3d"><button type="button" class="icon-control" data-fit-3d aria-label="Centrar vista 3D">⛶</button></div>'+
+    '<div class="room-library-host"></div><div class="room-workbench"><div class="room-main"><div class="room-resource-bar" role="toolbar" aria-label="Acciones del plano"><div class="room-view-tabs" aria-label="Vista del plano"><button type="button" data-view="2d" aria-label="Plano 2D" aria-pressed="true">2D</button><button type="button" data-view="3d" aria-label="Vista 3D" aria-pressed="false">3D</button></div><small class="room-save-status" aria-live="polite"></small><div class="room-toolbar-actions">'+
+    (writable?toolButton('undo','Deshacer','M8 7 3 12l5 5M3 12h12a5 5 0 0 1 5 5')+toolButton('redo','Rehacer','m16 7 5 5-5 5m5-5H9a5 5 0 0 0-5 5')+toolButton('save','Guardar plano','M5 4h11l4 4v12H4V4h1m3 0v6h8V4m-8 16v-7h8v7'):'')+
+    toolButton('picture','Exportar plano','M12 3v12m-5-5 5 5 5-5m-12 7v4h14v-4')+'</div></div><div class="room-stage" data-zoom="1"><div class="room-viewport">'+
+    '<canvas width="1000" height="650" class="room-canvas" aria-label="Plano de distribución. También puedes elegir elementos en la lista." tabindex="0"></canvas><div class="room-3d" hidden></div><div class="room-scene-labels" aria-hidden="true"></div></div>'+
+    '<button type="button" class="room-remove-on-plan" data-delete-item aria-label="Eliminar elemento seleccionado" hidden>×</button><div class="room-stage-tools"><button type="button" class="icon-control" data-zoom-in aria-label="Ampliar plano">+</button><button type="button" class="icon-control" data-zoom-out aria-label="Reducir plano">−</button><button type="button" class="icon-control" data-zoom-reset aria-label="Restablecer escala">⛶</button></div><div class="room-stage-tools room-tools-3d"><button type="button" class="icon-control" data-fit-3d aria-label="Centrar vista 3D">⛶</button>'+(writable?'<button type="button" class="icon-control" data-rotate-scene aria-pressed="false" aria-label="Girar mobiliario en 3D" title="Girar mobiliario">↻</button>':'')+'</div>'+
     '</div></div><aside class="room-rail"><section class="panel room-object-options"><div class="room-properties"></div>'+
-    (writable?'<details class="room-library"><summary>Mobiliario y paredes</summary><div class="actions">'+[['line','Línea'],['rect','Rectángulo'],['circle','Círculo'],['polygon','Polígono libre']].map(([key,name])=>'<button type="button" data-draw-tool="'+key+'" aria-pressed="false">'+name+'</button>').join('')+'<button type="button" data-finish-zone hidden>Crear zona</button><button type="button" data-multi aria-pressed="false">Seleccionar varios</button><button type="button" class="danger-icon" data-delete-group hidden>Eliminar selección</button><button type="button" data-undo>Deshacer</button><button type="button" data-redo>Rehacer</button></div><div class="object-library">'+
-      paletteButtons([['round-table','Mesa redonda'],['rect-table','Mesa rectangular'],['presidential','Mesa presidencial'],...Object.entries(roomTypes).filter(([type])=>['door','column','dance'].includes(type))])+
+    (writable?'<details class="room-library"><summary>Mobiliario y paredes</summary><div class="actions">'+[['line','Línea'],['rect','Rectángulo'],['circle','Círculo'],['polygon','Polígono libre']].map(([key,name])=>'<button type="button" data-draw-tool="'+key+'" aria-pressed="false">'+name+'</button>').join('')+'<button type="button" data-finish-zone hidden>Crear zona</button><button type="button" data-multi aria-pressed="false">Seleccionar varios</button><button type="button" class="danger-icon" data-delete-group hidden>Eliminar selección</button></div><div class="object-library">'+
+      paletteButtons([['round-table','Mesa redonda'],['rect-table','Mesa rectangular'],['square-table','Mesa cuadrada'],['presidential','Mesa presidencial'],...Object.entries(roomTypes).filter(([type])=>['door','column','dance'].includes(type))])+
       '</div><details class="room-extra-objects"><summary>Más objetos</summary><div class="object-library">'+paletteButtons(Object.entries(roomTypes).filter(([type])=>['chair','window','stage','plant','light','decor','floral'].includes(type)))+'</div></details></details>':'')+'</section>'+
     '<section class="panel assignment-panel" tabindex="-1"><label class="room-search">Buscar invitado<input type="search" id="room-search" placeholder="Nombre o grupo"></label><div class="room-seats"></div></section>'+
-    '<details class="room-venue-photos" hidden><summary>Fotos del espacio</summary><div class="cover-gallery"></div></details></aside></div><details class="room-organize-extras"><summary>Mesas y resumen de menús</summary><div data-table-list></div><div data-menu-summary></div><label>Mostrar en el plano<select id="room-display"><option value="photos">Fotos y nombres</option><option value="names">Solo nombres</option><option value="count">Solo ocupación</option></select></label><button type="button" data-catering>Exportar lista para catering</button></details>'+
+    '<details class="room-venue-photos" hidden><summary>Fotos del espacio</summary><div class="cover-gallery"></div></details></aside></div><details class="room-organize-extras"><summary>Mesas y resumen de menús</summary><div class="room-overview-parts"><section><h3>Mesas</h3><div data-table-list></div></section><section><h3>Menús</h3><div data-menu-summary></div></section></div><div class="room-overview-actions"><label>Visualización<select id="room-display" aria-label="Visualización de invitados"><option value="photos">Fotografías y nombres</option><option value="photo-initials">Fotografías e iniciales</option><option value="names">Solo nombres</option><option value="initials">Solo iniciales</option><option value="count">Solo ocupación</option></select></label><button type="button" data-catering>Informe de catering</button></div></details>'+
     '<dialog class="room-options"></dialog>';
   const roomDialog=root.querySelector('.room-options');
-  const roomLibrary=root.querySelector('.room-library');
+  const roomLibrary=root.querySelector('.room-library');syncHistory();
   if(roomLibrary){root.querySelector('.room-library-host').append(roomLibrary);roomLibrary.open=true;}
   const canvas=root.querySelector('canvas'),art=roomPainter(canvas,draw);
   const place=root.querySelector('.room-properties'),seating=root.querySelector('.room-seats');
@@ -136,14 +143,41 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       if(viewer&&key!==lastScene){lastScene=key;viewer.update(layout);}
     });
   }
+  function pickInScene(id){
+    if(multiple){if(selection.has(id)) selection.delete(id);else selection.add(id);}
+    else{
+      if(id!==selected){seatFrom=0;adding=false;picked.clear();}
+      selected=id;inspector=true;
+    }
+    panels();draw();
+  }
+  const sceneEditor={
+    canEdit(id){return writable&&mode==='design'&&!multiple&&layout.items.some(item=>item.id===id&&!['wall','floor','door','window','column'].includes(item.type));},
+    start(id,point){
+      const item=layout.items.find(item=>item.id===id);
+      remember();sceneGesture={item,point,x:item.x,y:item.y,angle:item.angle};drag={kind:'scene'};
+    },
+    move(point){
+      const {item,point:origin,x,y,angle}=sceneGesture;
+      if(rotateScene){
+        const delta=Math.atan2(point.y-y,point.x-x)-Math.atan2(origin.y-y,origin.x-x);
+        item.angle=normalizeAngle(angle+delta*180/Math.PI);
+      }else{
+        item.x=clamp(Math.round(x+point.x-origin.x),0,3000);
+        item.y=clamp(Math.round(y+point.y-origin.y),0,3000);
+      }
+      draw();
+    },
+    end(){sceneGesture=null;drag=null;panels();draw();}
+  };
   async function switchView(next){
     if(next===sceneMode) return;
     const host=root.querySelector('.room-3d');
     if(next==='3d'){
       host.hidden=false;
-      try{const {mountRoom3D}=await import('./room-3d.js');if(!root.isConnected) return;viewer=mountRoom3D(host,layout,id=>{selected=id;panels();draw();},()=>positionRemove(currentItem(),currentZone()));}
+      try{const {mountRoom3D}=await import('./room-3d.js');if(!root.isConnected) return;viewer=mountRoom3D(host,layout,pickInScene,()=>{positionRemove(currentItem(),currentZone());sceneLabels();},sceneEditor);}
       catch(error){console.warn('Vista 3D no disponible',error);host.hidden=true;flash('No se pudo iniciar la vista 3D. Puedes seguir trabajando en el plano 2D.');return;}
-    }else{viewer?.close();viewer=null;host.hidden=true;}
+    }else{viewer?.close();viewer=null;host.hidden=true;root.querySelector('.room-scene-labels').replaceChildren();sceneLabelKey='';}
     sceneMode=next;canvas.hidden=next==='3d';root.dataset.roomView=next;
     root.querySelectorAll('[data-view]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.view===next)));
     panels();draw();
@@ -326,14 +360,58 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     return [{x:0,y:-h-34,kind:'rotate'},{x:w,y:h,kind:'scale'},
       ...(item.type!=='table'||item.shape==='rectangle'?[{x:-w,y:0,kind:'width'},{x:0,y:h,kind:'height'}]:[])];
   }
-  const initials=name=>name.split(/\s+/).slice(0,2).map(part=>part[0]).join('');
+  const personLabel=(person,measure,limit)=>{
+    const tagged=person.name.split(' · ')[0];
+    return ['initials','photo-initials'].includes(view)||measure(tagged)>limit?initials(tagged):tagged;
+  };
+  const showPhoto=()=>view==='photos'||view==='photo-initials';
+  function occupiedSeats(table){
+    const bySeat=new Map(tableSummary(table,layout.assignments,guests).occupants.map(row=>[row.seat,row.guest]));
+    return tableSeats(table).map(seat=>({seat,person:bySeat.get(seat.number)}));
+  }
+  let sceneLabelKey='',labelPoints=[];
+  function sceneLabels(){
+    if(sceneMode!=='3d'||!viewer) return;
+    const host=root.querySelector('.room-scene-labels'),list=tables();
+    const key=JSON.stringify([list.map(table=>[table.id,table.x,table.y,table.angle,table.width,table.height,table.capacity,table.name,table.shape,table.seatSide,table.style]),layout.assignments,selected,view,mode,roster.map(p=>[p.id,p.name,p.photoId])]);
+    if(key!==sceneLabelKey){
+      sceneLabelKey=key;labelPoints=[];
+      const nodes=[];
+      for(const table of list){
+        const status=tableSummary(table,layout.assignments,guests).used+'/'+table.capacity;
+        nodes.push('<span class="scene-table-label"><strong>'+esc(tableLabel(table))+'</strong><small>'+status+'</small></span>');
+        labelPoints.push({x:table.x,y:table.y,height:1.06,table});
+        if(table.id!==selected||mode!=='organize'||view==='count') continue;
+        for(const {seat,person} of occupiedSeats(table)){
+          const position=seatWorld(table,seat);
+          if(!person) {nodes.push('<span class="scene-seat-number">'+seat.number+'</span>');labelPoints.push({...position,height:.58,table});continue;}
+          const bare=person.name.split(' · ')[0];
+          const portrait=showPhoto()&&person.photoId?'<img src="'+base+'/invitation-media/'+esc(person.photoId)+'" alt="">':'';
+          nodes.push('<span class="scene-guest-label">'+portrait+'<small data-person-text>'+esc(bare)+'</small></span>');
+          labelPoints.push({...position,height:1.02,table,person});
+        }
+      }
+      host.innerHTML=nodes.join('');
+    }
+    labelPoints.forEach((entry,index)=>{
+      const node=host.children[index],p=viewer.project(entry.x/50,entry.y/50,entry.height);
+      const span=viewer.project(entry.x/50+entry.table.width/100,entry.y/50,entry.height);
+      const width=Math.max(19,Math.min(92,Math.hypot(span.left-p.left,span.top-p.top)*1.4));
+      node.hidden=p.left<7||p.top<7||p.left>host.clientWidth-7||p.top>host.clientHeight-7;
+      node.style.left=p.left+'px';node.style.top=p.top+'px';node.style.maxWidth=width+'px';if(node.matches('.scene-table-label')) node.style.fontSize=Math.max(8,Math.min(12,width*.22))+'px';
+      if(entry.person){
+        const label=node.querySelector('[data-person-text]'),value=personLabel(entry.person,text=>text.length*5.1,width-4);
+        if(label.textContent!==value) label.textContent=value;
+      }
+    });
+  }
   function draw(){
     scheduleSave();
     const ctx=canvas.getContext('2d');
     ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#f4efe9';ctx.fillRect(0,0,canvas.width,canvas.height);
     ctx.setTransform(canvas.width/camera.w,0,0,canvas.height/camera.h,-camera.x*canvas.width/camera.w,-camera.y*canvas.height/camera.h);
     art.ground(activeExport?null:background,layout);
-    const worldPerScreen=camera.w/Math.max(1,canvas.clientWidth);
+    const worldPerScreen=camera.w/Math.max(1,canvas.clientWidth||viewport.clientWidth);
     for(const zone of layout.zones) art.zone(zone,!activeExport&&(zone.id===selected||selection.has(zone.id)));
     if(outline.length||calibration.length||ghost.length){
       const points=calibration.length?calibration:ghost.length?ghost:outline;
@@ -341,7 +419,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       points.forEach((p,i)=>i?ctx.lineTo(p.x*50,p.y*50):ctx.moveTo(p.x*50,p.y*50));if(ghost.length>2) ctx.closePath();ctx.stroke();
       for(const p of points){ctx.beginPath();ctx.arc(p.x*50,p.y*50,7,0,Math.PI*2);ctx.fillStyle='#a35842';ctx.fill();}
     }
-    if(viewer&&!activeExport&&sceneMode==='3d') queueSceneUpdate();
+    if(viewer&&!activeExport&&sceneMode==='3d'){queueSceneUpdate();sceneLabels();}
     for(const object of sceneOrder(layout)){
       if(background?.naturalWidth&&object.type==='floor'&&object.id!==selected) continue;
       const used=object.type==='table'?tableSummary(object,layout.assignments,guests).used:0;
@@ -375,25 +453,25 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       }
       ctx.restore();
     }else if(item.type==='table'&&view!=='count'){
-      const people=tableSummary(item,layout.assignments,guests).occupants;
-      for(const [index,entry] of people.entries()){
-        const a=(entry.seat?entry.seat-1:index)*2*Math.PI/(entry.seat?Math.max(item.capacity,people.length):people.length)-Math.PI/2+item.angle*Math.PI/180;
-        const x=clamp(item.x+Math.cos(a)*(item.width/2+38),54,layout.dimensions.width*50-42),y=clamp(item.y+Math.sin(a)*(item.height/2+31),15,layout.dimensions.length*50-15);
-        const name=entry.guest.name.split(' · ')[0];
-        ctx.font=(canvas.clientWidth<550?'600 22px':'600 15px')+' system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
-        const width=Math.min(canvas.clientWidth<550?145:120,ctx.measureText(name).width+12);
-        if(view==='photos'&&entry.guest.photoId){
-          if(!portraits.has(entry.guest.photoId)){
-            const picture=new Image();picture.onload=draw;picture.src=base+'/invitation-media/'+encodeURIComponent(entry.guest.photoId);
-            portraits.set(entry.guest.photoId,picture);
+      const size=Math.max(7,Math.min(10*worldPerScreen,item.width*.18));
+      for(const {seat,person} of occupiedSeats(item)){
+        const {x,y}=seatWorld(item,seat);
+        ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='600 '+size+'px system-ui';
+        if(!person){ctx.fillStyle='#4c3630';ctx.fillText(String(seat.number),x,y);ctx.restore();continue;}
+        const max=Math.max(size*2,Math.min(item.width*.62,worldPerScreen*72));
+        const name=personLabel(person,text=>ctx.measureText(text).width,max);
+        const width=Math.min(max,ctx.measureText(name).width+size*.55);
+        if(showPhoto()&&person.photoId){
+          if(!portraits.has(person.photoId)){
+            const picture=new Image();picture.onload=draw;picture.src=base+'/invitation-media/'+encodeURIComponent(person.photoId);portraits.set(person.photoId,picture);
           }
-          const picture=portraits.get(entry.guest.photoId);
+          const picture=portraits.get(person.photoId),r=size*.72,dy=size*1.3;
           if(picture.complete&&picture.naturalWidth){
-            ctx.save();ctx.beginPath();ctx.arc(x,y-22,13,0,Math.PI*2);ctx.clip();ctx.drawImage(picture,x-13,y-35,26,26);ctx.restore();
+            ctx.save();ctx.beginPath();ctx.arc(x,y-dy,r,0,Math.PI*2);ctx.clip();ctx.drawImage(picture,x-r,y-dy-r,r*2,r*2);ctx.restore();
           }
         }
-        ctx.fillStyle='#fffaf3';ctx.fillRect(x-width/2,y-12,width,24);
-        ctx.fillStyle='#3e281d';ctx.fillText(name,x,y,width-6);
+        ctx.fillStyle='#fffaf3ee';ctx.beginPath();ctx.roundRect(x-width/2,y-size*.65,width,size*1.3,size*.3);ctx.fill();
+        ctx.fillStyle='#3e281d';ctx.fillText(name,x,y,width-size*.2);ctx.restore();
       }
     }
   }
@@ -423,7 +501,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     root.dataset.roomMode=mode;
     const item=currentItem(), roomSize=layout.dimensions??{width:20,length:13}, chosen=tables().find(table=>table.id===selected);
     const library=root.querySelector('.room-library');
-    if(library) library.hidden=mode!=='design'||sceneMode==='3d';
+    if(library) library.hidden=mode!=='design';
     const bulk=root.querySelector('[data-delete-group]');if(bulk){bulk.hidden=!multiple||!selection.size;bulk.textContent='Eliminar selección ('+selection.size+')';}
     root.querySelector('[data-current-plan]').textContent='Plano privado · '+(places.find(place=>place.id===(layout.venue??''))?.name??'Salón personalizado')+' · '+layout.name+(layout.provenance?' · Altura 3D orientativa':'');
     const photos=root.querySelector('.room-venue-photos'), venueKey=layout.venue??'';
@@ -447,8 +525,8 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       }
       place.innerHTML=item?(inspector&&writable?inspectorTitle(item.name,'data-close-inspector')+
         '<div class="inspector-fields"><label>Nombre<input data-prop="name" value="'+esc(item.name)+'"></label>'+
-        (item.type==='table'?'<label>Capacidad<input type="number" data-prop="capacity" min="1" max="100" value="'+item.capacity+'"></label><label>Forma<select data-prop="shape">'+options([['round','Redonda'],['rectangle','Rectangular']],item.shape,'Elegir')+'</select></label>':'')+
-        '</div><label class="inline-check"><input type="checkbox" data-lock-size'+(lock?' checked':'')+'> Mantener proporciones</label>'+range('scale','Escala',6,Math.max(300,scaleOf(item)),scaleOf(item),' %')+
+        (item.type==='table'?'<label>Capacidad<input type="number" data-prop="capacity" min="1" max="100" value="'+item.capacity+'"></label><label>Forma<select data-prop="shape">'+options([['round','Redonda'],['square','Cuadrada'],['rectangle','Rectangular']],item.shape,'Elegir')+'</select></label>':'')+
+        '</div>'+(item.style==='presidential'?'<label>Sillas<select data-prop="seatSide">'+options([['one','Un solo lado'],['all','Todos los lados']],item.seatSide??'one','Selecciona')+'</select></label>':'')+'<label class="inline-check"><input type="checkbox" data-lock-size'+(lock?' checked':'')+'> Mantener proporciones</label>'+range('scale','Escala',6,Math.max(300,scaleOf(item)),scaleOf(item),' %')+
         (item.type!=='table'||item.shape==='rectangle'?range('width','Ancho',6,1000,item.width,' m')+range('height','Largo',6,1000,item.height,' m'):'')+
         range('angle','Giro',0,359,item.angle,'°')+
         '<div class="actions"><button type="button" data-select-room aria-label="Volver a herramientas del salón">Herramientas del salón</button><button type="button" class="icon-control danger-icon" data-delete-item aria-label="Eliminar elemento">⌫</button></div>':
@@ -461,20 +539,24 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     const assigned=new Set(layout.assignments.map(row=>row.guest)), term=search.trim().toLocaleLowerCase('es');
     const available=roster.filter(person=>!assigned.has(person.id)&&(person.name+' '+(person.group??'')).toLocaleLowerCase('es').includes(term));
     root.querySelector('.room-search').hidden=!adding||!chosen;
-    const row=({guest,seat})=>{
-      const name=esc(guest.name), portrait=guest.photoId?'<img src="'+base+'/invitation-media/'+esc(guest.photoId)+'" alt="">':esc(initials(guest.name));
+    const row=({person:guest,seat})=>{
+      const number=seat.number,selectedSlot=seatFrom===number;
+      const slot=writable?'<button type="button" class="seat-slot" data-seat-slot="'+number+'" aria-pressed="'+selectedSlot+'" aria-label="Asiento '+number+(guest?' · '+esc(guest.name):' · libre')+'">'+number+'</button>':'<span class="seat-slot">'+number+'</span>';
+      if(!guest) return '<li class="seat-row empty-seat" data-seat-row="'+number+'">'+slot+'<span>Asiento libre</span></li>';
+      const full=[guest.name,guest.surname].filter(Boolean).join(' '),name=esc(full);
+      const portrait=guest.photoId?'<img src="'+base+'/invitation-media/'+esc(guest.photoId)+'" alt="">':esc(initials(full));
       const avatar=current.role==='owner'?fileControl('data-person-photo="'+esc(guest.id)+'" aria-label="Cambiar foto de '+name+'" accept="image/jpeg,image/png,image/webp"',portrait,'seat-avatar'):'<span class="seat-avatar">'+portrait+'</span>';
-      const occupied=new Set(layout.assignments.filter(row=>row.table===chosen.id&&row.guest!==guest.id).map(row=>row.seat));
-      const seatLabel=seat?'Asiento '+seat:'Elegir asiento';
-      const seatControl=writable?(seatEditor===guest.id?'<select class="seat-position" aria-label="Asiento de '+name+'" data-person-seat="'+esc(guest.id)+'">'+options(Array.from({length:chosen.capacity},(_,i)=>i+1).filter(number=>!occupied.has(number)).map(number=>[String(number),'Asiento '+number]),String(seat??''),'Sin asiento fijo')+'</select>':'<button type="button" class="seat-position-link" data-edit-seat="'+esc(guest.id)+'" aria-label="Cambiar asiento de '+name+'">'+seatLabel+'</button>'):(seat?' · '+seatLabel:'');
-      return '<li class="occupant-row">'+avatar+'<span><strong>'+name+'</strong><small>'+esc(guest.group??'')+seatControl+'</small></span>'+
+      return '<li class="seat-row occupant-row" data-seat-row="'+number+'"'+(writable?' draggable="true" data-drag-seat="'+number+'"':'')+'>'+slot+avatar+'<span><strong>'+name+'</strong><small>'+esc(guest.group??'')+'</small></span>'+
         (writable?'<select class="seat-menu" aria-label="Menú de '+name+'" data-person-menu="'+esc(guest.id)+'">'+options([...new Set([...menus,...(guest.menu?[guest.menu]:[])])].map(menu=>[menu,menu]),guest.menu,'Sin menú')+'</select><button type="button" class="icon-control danger-icon" data-unassign="'+esc(guest.id)+'" aria-label="Retirar a '+name+' de la mesa">×</button>':'<small>'+esc(guest.menu??'Sin menú')+'</small>')+'</li>';
     };
+    const seatScroll=seating.querySelector('.occupants')?.scrollTop??0;
     seating.innerHTML=chosen?inspectorTitle(chosen.name+' · '+data.used+'/'+chosen.capacity,'data-close-table')+
+      (writable?'<div class="seat-capacity"><span>Capacidad</span><button type="button" data-capacity="-1" aria-label="Reducir capacidad">−</button><output aria-label="Capacidad máxima">'+chosen.capacity+'</output><button type="button" data-capacity="1" aria-label="Aumentar capacidad">+</button></div>':'')+
       (adding?'<div class="guest-queue">'+(available.length?available.map(person=>'<label><input type="checkbox" data-pick="'+esc(person.id)+'"'+(picked.has(person.id)?' checked':'')+'><span>'+esc(person.name)+'</span><small>'+esc(person.group??'')+'</small></label>').join(''):'<p class="sub">Sin comensales disponibles.</p>')+'</div><div class="actions"><button type="button" data-cancel-picks>Volver</button><button type="button" class="primary" data-assign-selected>Asignar a '+esc(chosen.name)+'</button></div>':
       (writable?'<button type="button" data-add-people>＋ Añadir invitados</button>':'')+
-      (data.occupants.length?'<ul class="occupants">'+data.occupants.map(row).join('')+'</ul>':'<p class="sub">Mesa vacía.</p>')):
+      (seatFrom?'<p class="seat-instruction" role="status">Elige el asiento de destino. Puedes intercambiar dos personas.</p>':'')+'<ol class="occupants">'+occupiedSeats(chosen).map(row).join('')+'</ol>'):
       (tables().length?'<p class="sub">Selecciona una mesa en el plano o en el listado.</p>':'<p class="sub">Aún no hay mesas.</p>'+(writable?'<button type="button" class="room-design-start" data-mode="design">Diseñar salón</button>':''));
+    const slots=seating.querySelector('.occupants');if(slots) slots.scrollTop=seatScroll;
     const menuTotals=new Map();
     const list=tables().map(table=>{
       const summary=tableSummary(table,layout.assignments,guests);
@@ -558,7 +640,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     const zone=mode==='design'&&!item?layout.zones.findLast(zone=>pointInRing(physical(p),zone.points)):null;
     const target=item??zone;
     if(multiple&&target){if(selection.has(target.id)) selection.delete(target.id);else selection.add(target.id);panels();draw();return;}
-    if(target?.id!==selected){adding=false;seatEditor='';picked.clear();}
+    if(target?.id!==selected){adding=false;seatFrom=0;picked.clear();}
     selected=target?.id??'';inspector=true;panels();draw();
     if(mode==='design'&&writable&&item){
       remember();
@@ -636,15 +718,18 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     item.x=clamp(item.x+delta[0],0,3000);item.y=clamp(item.y+delta[1],0,3000);panels();draw();
   });
   function insert(preset,p){
-    const isTable=['round-table','rect-table','presidential'].includes(preset);
+    if(!p) return;
+    const isTable=['round-table','square-table','rect-table','presidential'].includes(preset);
     if(!isTable&&!Object.hasOwn(roomObjects,preset)||preset==='floor') return;
     const item=create(isTable?'table':preset,clamp(p.x,0,3000),clamp(p.y,0,3000));
     if(preset==='round-table') Object.assign(item,{width:90,height:90});
     if(preset==='door'||preset==='window') attachOpening(item);
+    if(preset==='square-table') Object.assign(item,{shape:'square',width:90,height:90});
     if(preset==='rect-table') Object.assign(item,{shape:'rectangle',width:140,height:90});
     if(preset==='presidential') Object.assign(item,{shape:'rectangle',style:'presidential',width:220,height:65,name:'Mesa presidencial'});
     remember();layout.items.push(item);selected=item.id;panels();draw();
   }
+  const placementPoint=event=>sceneMode==='3d'?viewer?.groundPoint(event.clientX,event.clientY):point(event);
   let touchObject=null,dropAt=0;
   const library=root.querySelector('.room-library');
   library?.addEventListener('pointerdown',event=>{
@@ -658,16 +743,16 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     if(!object||object.id!==event.pointerId||Math.hypot(event.clientX-object.x,event.clientY-object.y)<10) return;
     dropAt=Date.now();
     const box=viewport.getBoundingClientRect();
-    if(event.clientX>=box.left&&event.clientX<=box.right&&event.clientY>=box.top&&event.clientY<=box.bottom) insert(object.type,point(event));
+    if(event.clientX>=box.left&&event.clientX<=box.right&&event.clientY>=box.top&&event.clientY<=box.bottom) insert(object.type,placementPoint(event));
   });
   library?.addEventListener('pointercancel',()=>{touchObject=null;});
   root.addEventListener('dragstart',event=>{
     if(mode==='design'&&event.target.dataset.type) event.dataTransfer.setData('text/plain',event.target.dataset.type);
   });
-  canvas.addEventListener('dragover',event=>{if(mode==='design'&&writable)event.preventDefault();});
-  canvas.addEventListener('drop',event=>{
+  viewport.addEventListener('dragover',event=>{if(mode==='design'&&writable)event.preventDefault();});
+  viewport.addEventListener('drop',event=>{
     if(mode!=='design'||!writable) return;
-    event.preventDefault();insert(event.dataTransfer.getData('text/plain'),point(event));
+    event.preventDefault();insert(event.dataTransfer.getData('text/plain'),placementPoint(event));
   });
 
   root.addEventListener('input',event=>{
@@ -704,11 +789,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
         Object.assign(current.records.find(item=>item.id===data.id),data);
         panels();draw();return;
       }
-      if(input.dataset.personSeat){
-        const row=layout.assignments.find(row=>row.guest===input.dataset.personSeat&&row.table===selected),seat=input.value?Number(input.value):null;
-        if(row&&(!seat||!layout.assignments.some(other=>other!==row&&other.table===selected&&other.seat===seat))) row.seat=seat;
-        seatEditor='';panels();draw();return;
-      }
+
       if(input.dataset.personMenu){
         const person=input.dataset.personMenu;
         const data=await api(base+'/room-menu/'+encodeURIComponent(person).replace('%3A',':'),'PUT',{menu:input.value});
@@ -728,7 +809,8 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
         if(input.type==='range'){if(rangeStart?.input!==input) applyRange(input);rangeStart=null;scheduleSave();return;}
         remember();
         const key=input.dataset.prop;
-        if(key==='shape'&&input.value==='round') delete currentItem().style;
+        if(key==='capacity'){changeCapacity(currentItem(),Number(input.value),true);return;}
+        if(key==='shape'&&input.value!=='rectangle'){delete currentItem().style;delete currentItem().seatSide;currentItem().height=currentItem().width;}
         currentItem()[key]=['number','range'].includes(input.type)?(key==='angle'?normalizeAngle(Number(input.value)):clamp(Number(input.value),Number(input.min),Number(input.max))):input.value;
         panels();draw();
       }
@@ -745,6 +827,23 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       }
     }catch(error){flash(error.message);}
   });
+  function changeCapacity(table,capacity,tracked=false){
+    if(!table||!Number.isInteger(capacity)||capacity<1||capacity>100){panels();return;}
+    if(layout.assignments.some(row=>row.table===table.id&&row.seat>capacity)){
+      flash('Mueve o libera los asientos que quedan fuera de la nueva capacidad.');panels();return;
+    }
+    if(capacity!==table.capacity){if(!tracked) remember();table.capacity=capacity;}
+    panels();draw();
+  }
+  function swapSeats(from,to){
+    const table=currentItem();if(!writable||!table||table.type!=='table'||from===to) return;
+    remember();if(!moveSeat(layout.assignments,table.id,from,to,table.capacity)) return;
+    seatFrom=0;panels();draw();
+  }
+  seating.addEventListener('dragstart',event=>{const row=event.target.closest('[data-drag-seat]');if(row&&writable){draggedSeat=Number(row.dataset.dragSeat);event.dataTransfer.setData('text/plain',String(draggedSeat));}});
+  seating.addEventListener('dragover',event=>{if(draggedSeat&&event.target.closest('[data-seat-row]')) event.preventDefault();});
+  seating.addEventListener('drop',event=>{const row=event.target.closest('[data-seat-row]');if(!row||!draggedSeat) return;event.preventDefault();swapSeats(draggedSeat,Number(row.dataset.seatRow));draggedSeat=0;});
+  seating.addEventListener('dragend',()=>{draggedSeat=0;});
   const download=(url,name)=>{const link=document.createElement('a');link.href=url;link.download=name;link.click();};
   root.addEventListener('click',async event=>{
     const button=event.target.closest('button');
@@ -764,6 +863,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       if(button.dataset.openPlan){if(await savePlan()) {await selectLayout(button.dataset.openPlan);roomDialog.close();}return;}
       if(button.dataset.view){await switchView(button.dataset.view);return;}
       if(button.matches('[data-fit-3d]')){viewer?.fit();return;}
+      if(button.matches('[data-rotate-scene]')){rotateScene=!rotateScene;button.setAttribute('aria-pressed',String(rotateScene));return;}
       if(button.dataset.variant){
         const action=button.dataset.variant;
         if(!await savePlan()) return;
@@ -786,13 +886,25 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
         return;
       }
       if(button.dataset.mode){
-        mode=button.dataset.mode;selected='';adding=false;setTool('');selection.clear();multiple=false;if(root.querySelector('[data-multi]')) root.querySelector('[data-multi]').setAttribute('aria-pressed','false');
+        mode=button.dataset.mode;selected='';adding=false;seatFrom=0;setTool('');selection.clear();multiple=false;if(root.querySelector('[data-multi]')) root.querySelector('[data-multi]').setAttribute('aria-pressed','false');
         root.querySelectorAll('.room-tabs [data-mode]').forEach(item=>item.setAttribute('aria-pressed',String(item.dataset.mode===mode)));
         if(mode==='design') root.querySelector('.room-library').open=true;
         panels();draw();return;
       }
-      if(button.matches('[data-close-table]')){selected='';adding=false;seatEditor='';panels();draw();return;}
-      if(button.dataset.editSeat){seatEditor=seatEditor===button.dataset.editSeat?'':button.dataset.editSeat;panels();seating.querySelector('[data-person-seat]')?.focus();return;}
+      if(button.matches('[data-close-table]')){selected='';adding=false;seatFrom=0;panels();draw();return;}
+      if(button.dataset.capacity){
+        const direction=button.dataset.capacity,item=currentItem();
+        if(item){changeCapacity(item,item.capacity+Number(direction));seating.querySelector('[data-capacity="'+direction+'"]')?.focus({preventScroll:true});}
+        return;
+      }
+      if(button.dataset.seatSlot){
+        const number=Number(button.dataset.seatSlot);
+        if(seatFrom===number){seatFrom=0;panels();}
+        else if(seatFrom) swapSeats(seatFrom,number);
+        else if(layout.assignments.some(row=>row.table===selected&&row.seat===number)){seatFrom=number;panels();}
+        else flash('Selecciona primero un asiento ocupado.');
+        seating.querySelector('[data-seat-slot="'+number+'"]')?.focus({preventScroll:true});return;
+      }
       if(button.matches('[data-add-people]')){adding=true;search='';picked.clear();root.querySelector('#room-search').value='';panels();if(!matchMedia('(pointer: coarse)').matches) root.querySelector('#room-search').focus({preventScroll:true});return;}
       if(button.matches('[data-cancel-picks]')){adding=false;picked.clear();panels();return;}
       if(button.dataset.drawTool){
@@ -824,7 +936,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       if(button.dataset.type&&mode==='design'){
         if(Date.now()-dropAt<300) return;
         const bounds=viewport.getBoundingClientRect();
-        insert(button.dataset.type,point({clientX:bounds.left+viewport.clientWidth/2,clientY:bounds.top+viewport.clientHeight/2}));return;
+        insert(button.dataset.type,placementPoint({clientX:bounds.left+viewport.clientWidth/2,clientY:bounds.top+viewport.clientHeight/2}));return;
       }
       if(button.matches('[data-template]')){
         const template=field('room-template');
@@ -844,10 +956,10 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
         const free=Array.from({length:table.capacity},(_,index)=>index+1).filter(seat=>!occupied.has(seat));
         const assignments=[...layout.assignments,...available.map((person,index)=>({guest:person.id,table:table.id,seat:free[index]??null}))];
         if(tableSummary(table,assignments,guests).used>table.capacity) throw Error('La mesa no tiene capacidad suficiente.');
-        layout.assignments=assignments;picked.clear();adding=false;
+        remember();layout.assignments=assignments;picked.clear();adding=false;
       }
 
-      if(button.dataset.unassign) layout.assignments=layout.assignments.filter(row=>row.guest!==button.dataset.unassign);
+      if(button.dataset.unassign){remember();layout.assignments=layout.assignments.filter(row=>row.guest!==button.dataset.unassign);}
       if(button.matches('[data-save]')){if(await savePlan()) flash('Plano guardado.');return;}
       if(button.matches('[data-picture]')){
         if(!await confirmAction('Se descargará el archivo plano-boda.png, con mobiliario y ocupación. ¿Continuar?',{title:'Exportar plano PNG',label:'Descargar PNG'})) return;
@@ -855,11 +967,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
         try{download(canvas.toDataURL('image/png'),'plano-boda.png');}finally{view=before;camera=oldCamera;zoom=oldZoom;activeExport=false;draw();}
       }
       if(button.matches('[data-catering]')){
-        const rows=tables().flatMap(table=>tableSummary(table,layout.assignments,guests).occupants.flatMap(({guest,seat})=>
-          [{table:table.name,seat,name:guest.name,menu:guest.menu,allergies:guest.allergies}]));
-        const columns=[['table','Mesa'],['seat','Asiento'],['name','Nombre'],['menu','Menú'],['allergies','Alergias']].map(([id,label])=>({id,label}));
-        const url=URL.createObjectURL(new Blob([exportCsv(columns,rows)],{type:'text/csv;charset=utf-8'}));
-        download(url,'catering-privado.csv');setTimeout(()=>URL.revokeObjectURL(url),1000);
+        openCatering({wedding:current.wedding,venue:places.find(place=>place.id===layout.venue)?.name,layout,guests,esc,flash});return;
       }
       panels();draw();
     }catch(error){flash(error.message);}

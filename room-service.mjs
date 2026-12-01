@@ -11,9 +11,10 @@ export function roomGeometry(raw,check,privateLabels=true,metric=false){
     check([[x,0,metric?3000:1000],[y,0,metric?3000:650],[width,6,metric?3000:1000],[height,6,metric?3000:650],[angle,0,359]].every(([v,min,max])=>Number.isFinite(v)&&v>=min&&v<=max),'Medidas de plano inválidas.');
     const name=privateLabels?item.name:roomTypes[type]+' '+(index+1);
     check(typeof name==='string'&&name.trim()&&name.length<=80,'Nombre de elemento inválido.');
-    if(type==='table') check(Number.isInteger(item.capacity)&&item.capacity>=1&&item.capacity<=100&&['round','rectangle'].includes(item.shape),'Forma o capacidad inválida.');
+    if(type==='table') check(Number.isInteger(item.capacity)&&item.capacity>=1&&item.capacity<=100&&['round','square','rectangle'].includes(item.shape),'Forma o capacidad inválida.');
     if(type==='table'&&item.style!==undefined) check(item.style==='presidential'&&item.shape==='rectangle','La mesa presidencial debe ser rectangular.');
-    const object={id,type,x,y,width,height,angle,name,...(type==='table'?{capacity:item.capacity,shape:item.shape,...(item.style?{style:item.style}:{})}:{})};
+    const object={id,type,x,y,width,height,angle,name,...(type==='table'?{capacity:item.capacity,shape:item.shape,...(['one','all'].includes(item.seatSide)?{seatSide:item.seatSide}:{}),...(item.style?{style:item.style}:{})}:{})};
+    if(type==='table'&&item.shape==='square') object.height=object.width;
     if(metric&&type==='wall'&&(item.start||item.end)){
       const {start,end}=item;
       check(validPoint(start)&&validPoint(end)&&length({start,end})>=.12&&length({start,end})<=60,'Extremos de pared inválidos.');

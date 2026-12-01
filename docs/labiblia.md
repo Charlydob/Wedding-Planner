@@ -37,3 +37,7 @@ Se revisó LaBiblia privada desde `220c13b` y sus avisos sin entradas. Se aplic�
 ## Iteración 14
 
 Se revisó la biblioteca privada desde `6abc90b` y sus avisos sin entradas. Se aplicaron `UX-UI-001` v1.0.0 y `VISUAL-EDITOR-001` v1.1.0. LaBiblia registra `FIX-EDITOR-002` v1.0.0 y actualiza `WP-DESIGN-METRIC-EDITOR` a v0.2.0, con estado experimental. El cambio se publicó en `4d1b470`. Las fuentes, los recorridos y los límites se detallan en [Iteración 14](jornada-v2-14.md).
+
+## Iteración 15
+
+Se consultó LaBiblia privada en `4d1b470` y sus avisos sin entradas. Se aplicaron `UX-UI-001` v1.0.0, `VISUAL-EDITOR-001` v1.2.0 y `EXPORT-UX-001` v1.0.0. El commit `104ce80` enlaza estas reglas desde las instrucciones de entrada. El editor `WP-DESIGN-METRIC-EDITOR` v0.3.0 y el informe `WP-CATERING-REPORT` v0.1.0 se mantienen experimentales. La auditoría, las fuentes y las comprobaciones están en [Iteración 15](jornada-v2-15.md).

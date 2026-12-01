@@ -611,3 +611,56 @@ input[type=range]::-moz-range-thumb {width:16px;height:16px;border-radius:50%;ba
 .room-remove-on-plan {position:absolute;z-index:2;border:1px solid var(--line);border-radius:100%;background:var(--paper);min-width:36px;min-height:36px;color:var(--button);transform:translate(-50%,-50%);box-shadow:0 2px 8px #35231b26}
 .room-library .actions .danger-icon {border:1px solid var(--line);background:var(--blush)}
 @media(max-width:659px){.organization-page main>.subnav button {font-size:.75rem;padding-inline:5px}}
+
+/* The fixed action slots remain independent of the selected venue and save text. */
+.room-top {display:block;margin-bottom:8px}
+.room-top [data-current-plan] {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.room-resource-bar {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px;align-items:center;margin:0 0 5px;padding:2px 4px;border:1px solid var(--line);border-radius:9px;background:var(--theme-nav-surface)}
+.room-view-tabs {gap:2px;padding:0;background:transparent}
+.room-view-tabs button {min-width:39px}
+.room-toolbar-actions {display:flex;gap:0}
+.room-toolbar-actions .icon-control {min-width:36px;min-height:41px;color:var(--ink)}
+.room-toolbar-actions button:disabled {opacity:.4}
+.room-resource-bar .room-save-status {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;line-height:1.2}
+.room-resource-bar .room-save-status:empty {display:block}
+.room-top+.room-tabs {margin-top:0}
+.room-remove-on-plan::before {content:"";position:absolute;inset:-6px}
+.room-remove-on-plan {min-width:28px;min-height:28px;line-height:1;font-size:1rem;background:var(--paper);box-shadow:0 2px 5px #35231b20}
+.object-library [data-object=square-table] {background-position:33.33% 0}
+#room-editor[data-room-view=3d] .room-library .actions :is([data-draw-tool],[data-finish-zone]) {display:none}
+.room-viewport {position:relative}
+.room-scene-labels {position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.room-scene-labels>span {position:absolute;transform:translate(-50%,-50%);display:grid;justify-items:center;color:#402b23;white-space:nowrap;line-height:1.05;text-align:center;overflow:hidden}
+.scene-table-label {min-width:20px;padding:2px 3px;border-radius:5px;background:#fff9eee5;font-size:10px}
+.scene-table-label strong,.scene-table-label small,.scene-guest-label small {display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.scene-table-label small,.scene-guest-label small {font-size:9px}
+.scene-guest-label {border-radius:5px;padding:1px 2px;background:#fcf5eaf2}
+.scene-guest-label img {width:19px;height:19px;object-fit:cover;border-radius:50%}
+.scene-seat-number {font-size:8px;background:#fff9eebd;border-radius:4px;padding:1px 2px}
+.seat-capacity {display:flex;gap:4px;align-items:center;margin:2px 0 5px;font-size:.82rem}
+.seat-capacity span {margin-right:4px}
+.seat-capacity button {min-width:35px;min-height:36px;padding:2px;font-size:1rem}
+.seat-capacity output {min-width:20px;text-align:center;font-weight:650}
+.room-seats .occupants {max-height:min(49dvh,410px);overflow:auto;overscroll-behavior:contain}
+.room-seats .seat-row {display:grid;align-items:center;grid-template-columns:29px 34px minmax(0,1fr) minmax(67px,25%) 35px;gap:4px;min-height:42px}
+.room-seats .seat-row.empty-seat {grid-template-columns:29px minmax(0,1fr);color:var(--muted)}
+.room-seats .seat-row button.seat-slot,.room-seats .seat-slot {display:grid;place-items:center;min-height:34px;padding:1px;font-weight:650;text-align:center;border-radius:6px}
+.room-seats .occupant-row button.danger-icon {min-width:34px;min-height:41px}
+.seat-instruction {font-size:.78rem;margin:3px 0;color:var(--muted)}
+.room-overview-parts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px}
+.room-overview-parts h3 {font-size:1rem;margin:5px 0}
+.room-overview-actions {display:flex;justify-content:space-between;align-items:end;gap:8px;flex-wrap:wrap;padding-top:5px;border-top:1px solid var(--line);margin-top:6px}
+.room-overview-actions label {font-size:.78rem;max-width:230px}
+.room-overview-actions button {min-height:41px}
+.catering-config {display:grid;gap:8px}
+.catering-config fieldset {margin:0;padding:5px 8px;border:1px solid var(--line);border-radius:8px;display:flex;flex-wrap:wrap;gap:4px 11px}
+.catering-config label {display:flex;gap:5px;align-items:center;min-height:35px}
+.catering-config input[type=radio] {width:16px;min-height:16px;height:16px;accent-color:var(--button)}
+.catering-warnings p {color:var(--ink);background:var(--tint);padding:7px 9px;margin:5px 0;font-size:.8rem;border-radius:6px}
+.catering-preview {border:1px solid var(--line);padding:7px 9px;border-radius:8px;background:var(--soft);margin-top:8px}
+.catering-preview h3,.catering-preview h4 {margin:4px 0}
+.catering-preview dl {display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;margin:4px 0;font-size:.8rem}
+.catering-preview dd {margin:0}
+.catering-table {overflow:auto;font-size:.79rem}
+.catering-table table {width:100%}
+@media(max-width:360px){.room-toolbar-actions .icon-control {min-width:32px}.room-resource-bar .room-save-status {font-size:.66rem}}

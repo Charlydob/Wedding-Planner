@@ -1,3 +1,5 @@
+import {tableSeats,moveSeat,seatChair} from '../public/seating.js';
+import {cateringReport,reportDefaults} from '../public/catering.js';
 import {architectureSource,recommendArchitectures} from '../public/architecture.js';
 import {contributionData} from '../catalog-service.mjs';
 import test from 'node:test';
@@ -14,6 +16,30 @@ import { csvRows,exportCsv } from '../public/guest-data.js';
 import { communityFlags } from '../catalog-service.mjs';
 import { planningSummary } from '../public/dashboard.js';
 
+test('geometría física de sillas y asignación por número',()=>{
+  const round=tableSeats({shape:'round',capacity:8,width:90,height:90});
+  assert.equal(round.length,8);
+  assert.ok(round.every(seat=>Math.abs(Math.hypot(seat.x,seat.y)-60.75)<.001));
+  assert.ok(Math.abs((Math.max(...round.map(seat=>seat.x))-Math.min(...round.map(seat=>seat.x))+seatChair.depth)/50-2.86)<.001);
+  const square=tableSeats({shape:'square',capacity:8,width:90,height:90});
+  assert.deepEqual([...new Set(square.map(seat=>seat.angle))].sort(),[0,180,270,90]);
+  for(const a of square) for(const b of square) if(a!==b) assert.ok(Math.hypot(a.x-b.x,a.y-b.y)>=25);
+  const rectangular=tableSeats({shape:'rectangle',capacity:10,width:140,height:90});
+  assert.ok(rectangular.filter(seat=>seat.angle===180).length>rectangular.filter(seat=>seat.angle===270).length);
+  const presidential=tableSeats({shape:'rectangle',style:'presidential',capacity:6,width:220,height:65});
+  assert.ok(presidential.every(seat=>seat.y<0&&seat.row===0));
+  const assignments=[{table:'m',seat:1,guest:'a'},{table:'m',seat:4,guest:'b'}];
+  assert.equal(moveSeat(assignments,'m',1,4,4),true);assert.deepEqual(assignments.map(row=>row.seat),[4,1]);
+  assert.equal(moveSeat(assignments,'m',0,1,4),false);
+});
+test('el informe agregado excluye nombres, alergias y notas',()=>{
+  const layout={items:[{id:'t',name:'Mesa 1',type:'table'}],assignments:[{guest:'g',table:'t',seat:2}]};
+  const guests=[{id:'g',name:'Nombre reservado',rsvp:'Confirmado',menu:'Infantil',allergies:'Alergia reservada',notes:'Nota reservada',childMenu:true},
+    {id:'h',name:'Confirmada sin menú',rsvp:'Confirmado'}];
+  const report=cateringReport({layout,guests,fields:reportDefaults,wedding:{name:'Boda'}});
+  assert.equal(report.total,2);assert.equal(report.missing,1);assert.equal(report.omitted,1);
+  assert.equal(report.sections.length,1);assert.doesNotMatch(JSON.stringify(report),/reservad[oa]|Confirmada sin menú/);
+});
 test('mínimos, IVA, alternativas excluyentes y pagos históricos',()=>{
   const suppliers=[
     {id:'p1',category:'Pazo',state:'Contratado',contract:5000},

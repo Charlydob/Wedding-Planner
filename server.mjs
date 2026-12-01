@@ -330,6 +330,9 @@ function previewWedding(res) {
 const developerGeometry=preview&&!lan&&process.env.NODE_ENV==='development'&&process.env.WEDDING_DEV_PLAN_FILE
   ? JSON.parse(readFileSync(process.env.WEDDING_DEV_PLAN_FILE,'utf8')) : null;
 const staticFiles = {
+  '/catering-dialog.js':['catering-dialog.js','text/javascript; charset=utf-8'],
+  '/floor-materials.js':['floor-materials.js','text/javascript; charset=utf-8'],
+  '/seating.js':['seating.js','text/javascript; charset=utf-8'], '/catering.js':['catering.js','text/javascript; charset=utf-8'], '/catering-files.js':['catering-files.js','text/javascript; charset=utf-8'],
   '/':['index.html','text/html; charset=utf-8'], '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'], '/model.js':['model.js','text/javascript; charset=utf-8'],
   '/account.js':['account.js','text/javascript; charset=utf-8'],
@@ -340,6 +343,7 @@ const staticFiles = {
   '/architecture.js':['architecture.js','text/javascript; charset=utf-8'],
   '/room-3d.js':['room-3d.js','text/javascript; charset=utf-8'], '/plan-geometry.js':['plan-geometry.js','text/javascript; charset=utf-8'], '/plan-gestures.js':['plan-gestures.js','text/javascript; charset=utf-8'],
   '/editor-options.js':['editor-options.js','text/javascript; charset=utf-8'],
+  '/floor-garden.webp':['floor-garden.webp','image/webp'], '/floor-terrace.webp':['floor-terrace.webp','image/webp'], '/floor-interior.webp':['floor-interior.webp','image/webp'], '/floor-dance.webp':['floor-dance.webp','image/webp'],
   '/room-atlas.webp':['room-atlas.webp','image/webp'], '/pazo.webp':['pazo.webp','image/webp'],
   '/room.js':['room.js','text/javascript; charset=utf-8'], '/room-data.js':['room-data.js','text/javascript; charset=utf-8'],
   '/invitation.js':['invitation.js','text/javascript; charset=utf-8'],
@@ -351,6 +355,7 @@ const staticFiles = {
 };
 const assets = Object.fromEntries(Object.entries(staticFiles).map(([path,[file,mime]])=>[path,[readFileSync(new URL('./public/'+file,import.meta.url)),mime]]));
 const vendorFiles={
+  '/vendor/fflate.js':'fflate/esm/browser.js','/vendor/jspdf.js':'jspdf/dist/jspdf.umd.min.js',
   '/vendor/three.module.js':'three/build/three.module.js','/vendor/three.core.js':'three/build/three.core.js',
   '/vendor/OrbitControls.js':'three/examples/jsm/controls/OrbitControls.js',
   '/vendor/pdf.min.mjs':'pdfjs-dist/build/pdf.min.mjs','/vendor/pdf.worker.min.mjs':'pdfjs-dist/build/pdf.worker.min.mjs'
@@ -359,7 +364,7 @@ for(const [path,file] of Object.entries(vendorFiles)){
   const source=readFileSync(new URL('./node_modules/'+file,import.meta.url),'utf8');
   assets[path]=[Buffer.from(file.endsWith('/OrbitControls.js')?source.replace("from 'three'","from './three.module.js'"):source),'text/javascript; charset=utf-8'];
 }
-for(const [name,file] of Object.entries({'three':'three/LICENSE','pdfjs':'pdfjs-dist/LICENSE'}))
+for(const [name,file] of Object.entries({'three':'three/LICENSE','pdfjs':'pdfjs-dist/LICENSE','jspdf':'jspdf/LICENSE','fflate':'fflate/LICENSE'}))
   assets['/vendor/'+name+'.license.txt']=[readFileSync(new URL('./node_modules/'+file,import.meta.url)),'text/plain; charset=utf-8'];
 const reply = (res,status,data) => {
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
