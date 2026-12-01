@@ -1,4 +1,4 @@
-import {fileControl,presentDialog} from './interface.js';
+import {confirmAction,fileControl,presentDialog} from './interface.js';
 import {guestColumns,fromCell} from './guest-data.js';
 import {weddingRoster} from './room-data.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -157,7 +157,7 @@ export function bindInvitations({current,base,api,flash,writable,canPublish,pro,
       }
       if(button.dataset.deleteMedia){
         const field=button.form.elements.namedItem(button.dataset.deleteMedia);
-        if(field.value&&confirm('¿Eliminar este archivo de la biblioteca?')){
+        if(field.value&&await confirmAction('¿Eliminar este archivo de la biblioteca?')){
           await api(base+'/invitation-media/'+field.value,'DELETE');
           library=library.filter(item=>item.id!==field.value);
           field.selectedOptions[0].remove();field.value='';
@@ -167,7 +167,7 @@ export function bindInvitations({current,base,api,flash,writable,canPublish,pro,
         const link=root.querySelector('.invitation-result input');link.select();
         if(navigator.clipboard) await navigator.clipboard.writeText(link.value);
       }
-      if(button.matches('[data-revoke]')&&confirm('¿Invalidar el enlace de este invitado?')){
+      if(button.matches('[data-revoke]')&&await confirmAction('¿Invalidar el enlace de este invitado?')){
         await api(base+'/guest-invitations/'+selection,'DELETE');
         published=published.filter(item=>item.guest!==selection);draw();
       }

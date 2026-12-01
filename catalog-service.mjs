@@ -1,4 +1,6 @@
+import {randomUUID} from 'node:crypto';
 import {roomGeometry} from './room-service.mjs';
+import {architectureSource} from './public/architecture.js';
 
 export function normalize(value){
   return String(value??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
@@ -28,12 +30,12 @@ export function median(values){
   return sorted.length%2?sorted[mid]:Math.round((sorted[mid-1]+sorted[mid])*50)/100;
 }
 export function communityFlags(data,{recent=[],submissionCount=0,reference=null}={}){
-  const text=[data.name,data.location,data.category,data.text].filter(Boolean).join(' ');
+  const text=[data.name,data.location,data.category,data.room,data.text].filter(Boolean).join(' ');
   const search=(text+' '+(data.source??'')).replace(/%25/gi,'%').replace(/%2f/gi,'/').replace(/%23/gi,'#').replace(/%3d/gi,'=');
   const flags=[];
   if (/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:\+?\d[\s().-]*){9,}\b|#(?:activate|invitation|signup|reset|verify)=|\/rsvp\/*#/i.test(search)) flags.push('Posibles datos privados');
   if (/(.)\1{10}|(?:https?:\/\/[^\s]+[\s\S]*?){3}/i.test(text)||submissionCount>=6) flags.push('Posible spam o frecuencia alta');
-  if (recent.some(item=>item.type===data.type&&normalize(item.text)===normalize(data.text)&&item.source===data.source&&item.total===data.total&&item.attendees===data.attendees&&item.unit===data.unit&&item.date===data.date)) flags.push('Posible duplicado');
+  if (data.type!=='layout'&&recent.some(item=>item.type===data.type&&normalize(item.text)===normalize(data.text)&&item.source===data.source&&item.total===data.total&&item.attendees===data.attendees&&item.unit===data.unit&&item.date===data.date)) flags.push('Posible duplicado');
   if (data.source&&['bit.ly','tinyurl.com','t.co'].includes(domainOf(data.source))) flags.push('Enlace acortado');
   if(data.type==='quote'&&data.perPerson&&(data.perPerson<1||data.perPerson>2000)) flags.push('Precio por persona atípico');
   if (reference>0&&data.perPerson&&(data.perPerson<reference/4||data.perPerson>reference*4)) flags.push('Precio fuera del rango orientativo');
@@ -58,8 +60,16 @@ export function contributionData(input,check){
   }
   if(type==='layout'){
     check(input.authorized===true,'Confirma que puedes compartir el plano.');
-    data.items=roomGeometry(input.items,check,false);
-    check(data.items.length,'Añade elementos al plano antes de compartir.');
+    check(Array.isArray(input.items)&&input.items.length<=250,'Plano inválido.');
+    check(input.perimeter===undefined||Array.isArray(input.perimeter)&&input.perimeter.length<=64&&input.perimeter.every(p=>p&&typeof p==='object'),'Perímetro inválido.');
+    const shape=architectureSource(input),{dimensions,metric}=shape;
+    check(dimensions&&[dimensions.width,dimensions.length].every(n=>Number.isFinite(n)&&n>=3&&n<=60),'Introduce dimensiones entre 3 y 60 m.');
+    check(Array.isArray(shape.perimeter)&&shape.perimeter.length<=64&&shape.perimeter.every(p=>p&&[p.x,p.y].every(n=>Number.isFinite(n)&&n>=0&&n<=60)),'Perímetro inválido.');
+    check(typeof input.room==='string'&&input.room.trim().length>0&&input.room.length<=80,'Indica el nombre público del salón.');
+    check(shape.items.length<=96,'El plano comunitario admite hasta 96 elementos de arquitectura.');
+    const items=roomGeometry(shape.items,check,false,metric);
+    check(items.length||shape.perimeter.length>=3,'Dibuja las paredes o el perímetro antes de compartir.');
+    return {type,room:input.room.trim(),items:items.map(item=>({...item,id:randomUUID()})),metric,dimensions,perimeter:shape.perimeter};
   }
   check(text||source||Object.hasOwn(data,'total')||data.items?.length,'Añade el contenido de la aportación.');
   return data;

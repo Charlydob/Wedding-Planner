@@ -15,29 +15,25 @@ export function roomPainter(canvas,onReady){
     const i=cells.indexOf(key);
     pen.drawImage(atlas,i%4*units,Math.floor(i/4)*units,units,units,x,y,w,h);
   }
-  function ground(background){
-    pen.fillStyle='#eee0ce';pen.fillRect(0,0,1000,650);
-    pen.save();
-    pen.shadowColor='#78604a60';pen.shadowBlur=22;pen.shadowOffsetY=9;
-    pen.fillStyle='#e5cba8';pen.fillRect(33,24,934,597);
-    pen.restore();
-    pen.save();pen.beginPath();pen.rect(33,24,934,597);pen.clip();
+  function ground(background,layout){
+    const {width,length}=layout.dimensions;
+    const ring=layout.perimeter?.length>=3?layout.perimeter:[{x:0,y:0},{x:width,y:0},{x:width,y:length},{x:0,y:length}];
+    pen.save();pen.beginPath();ring.forEach((p,i)=>i?pen.lineTo(p.x*50,p.y*50):pen.moveTo(p.x*50,p.y*50));pen.closePath();
+    pen.fillStyle='#e5cba8';pen.fill();pen.strokeStyle='#947052';pen.lineWidth=4;pen.stroke();pen.clip();
     if(atlas.naturalWidth&&!pattern){
-      const sampler=tile.getContext('2d');
-      sampler.drawImage(atlas,0,units,units,units,0,0,units,units);
+      tile.getContext('2d').drawImage(atlas,0,units,units,units,0,0,units,units);
       pattern=pen.createPattern(tile,'repeat');
     }
-    if(pattern){pen.globalAlpha=.54;pen.fillStyle=pattern;pen.fillRect(33,24,934,597);pen.globalAlpha=1;}
-    for(let r=0;r<15;r++) for(let c=0;c<24;c++){
-      const seed=(r*157+c*83+r*c*47)%11;
-      pen.fillStyle=seed>5?'rgba(255,248,235,'+(seed-5)/100+')':'rgba(117,76,50,'+(6-seed)/110+')';
-      pen.fillRect(33+c*41,24+r*42,40,41);
-    }
-    pen.restore();
-    if(background?.complete&&background.naturalWidth){
-      const scale=Math.min(1000/background.width,650/background.height);
-      const w=background.width*scale,h=background.height*scale;
-      pen.globalAlpha=.65;pen.drawImage(background,(1000-w)/2,(650-h)/2,w,h);pen.globalAlpha=1;
+    if(pattern){pen.globalAlpha=.56;pen.fillStyle=pattern;pen.fillRect(0,0,3000,3000);pen.globalAlpha=1;}
+    pen.beginPath();pen.strokeStyle='#785b402e';pen.lineWidth=1;
+    for(let x=0;x<width*50;x+=40){pen.moveTo(x,0);pen.lineTo(x,length*50);}
+    for(let y=0;y<length*50;y+=40){pen.moveTo(0,y);pen.lineTo(width*50,y);}
+    pen.stroke();pen.restore();
+    if(background?.naturalWidth&&background.complete){
+      const scale=Math.min(width/background.naturalWidth,length/background.naturalHeight);
+      const w=background.naturalWidth*scale,h=background.naturalHeight*scale;
+      const ref=layout.referenceBox??{x:(width-w)/2,y:(length-h)/2,width:w,height:h};
+      pen.globalAlpha=.66;pen.drawImage(background,ref.x*50,ref.y*50,ref.width*50,ref.height*50);pen.globalAlpha=1;
     }
   }
   function item(object,selected,used){
@@ -77,18 +73,18 @@ export function roomPainter(canvas,onReady){
     const compact=canvas.clientWidth<550;
     pen.font=(compact?'600 24px':'600 15px')+' system-ui';pen.textAlign='center';pen.textBaseline='middle';
     const occupancy=used+'/'+capacity;
-    const label=compact?object.name:object.name+' · '+occupancy;
+    const label=object.name.match(/^Mesa (\\d+)$/)?.[1]??object.name;
     const labelWidth=Math.min(compact?Math.max(94,w+3):158,pen.measureText(label).width+14);
-    const labelHeight=compact?50:24;
-    pen.fillStyle='#fff8eaeb';pen.beginPath();pen.roundRect(x-labelWidth/2,y-labelHeight/2,labelWidth,labelHeight,6);pen.fill();
+    const labelHeight=compact?48:38;
+    pen.fillStyle='#fff8ea';pen.beginPath();pen.roundRect(x-labelWidth/2,y-labelHeight/2,labelWidth,labelHeight,6);pen.fill();
     pen.fillStyle='#3e281d';
-    pen.fillText(label,x,y-(compact?10:0),labelWidth-9);
-    if(compact) pen.fillText(occupancy,x,y+13,labelWidth-9);
+    pen.fillText(label,x,y-(compact?10:8),labelWidth-9);
+    pen.fillText(occupancy,x,y+(compact?12:9),labelWidth-9);
   }
   return {ground,item};
 }
 export function sceneOrder(layout){
-  const ranks={floor:0,wall:1,dance:2,stage:2,door:3,window:3,chair:4,table:5,plant:6,decor:6,floral:7,light:8};
+  const ranks={floor:0,wall:1,column:1,dance:2,stage:2,door:3,window:3,chair:4,table:5,plant:6,decor:6,floral:7,light:8};
   return [...layout.items].sort((first,second)=>ranks[first.type]-ranks[second.type]);
 }
 export function storyRoom(create,rectangular=false){

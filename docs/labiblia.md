@@ -29,3 +29,7 @@ La creación efectiva de la cuenta del propietario queda para el destinatario de
 ## Iteración 12
 
 Se consultó LaBiblia privada desde `36dcbee95c82944d6905c545288152bfe05b9da7` con avisos sin entradas. Se revisaron AGENTS.md, operación, calidad, diseño y fixes. `UX-UI-001` v1.0.0 se registró en `220c13b` y las instrucciones de entrada exigen consultarlo en futuros cambios de interfaz. `WP-DESIGN-PALETTES` v0.2.0 mantiene los cinco recursos con aprobación estética del propietario. `WP-DESIGN-COMPACT-MODAL` v0.2.0, `WP-DESIGN-EXTENDABLE-SELECTOR` v0.1.0 y `WP-DESIGN-ROOM-INSPECTOR` v0.1.0 siguen experimentales. Se consultó Home3D para la captura de puntero y los tiradores de selección. Se conservaron la implementación y los recursos propios de Wedding Planner. El alcance y los recorridos probados quedan en [Iteración 12](jornada-v2-12.md).
+
+## Iteración 13
+
+Se revisó LaBiblia privada desde `220c13b` y sus avisos sin entradas. Se aplicó `UX-UI-001` v1.0.0. El commit `6abc90b` incorpora `VISUAL-EDITOR-001` v1.0.0 como consulta obligatoria y registra `FIX-EDITOR-001` v1.0.0 y el piloto `WP-DESIGN-METRIC-EDITOR` v0.1.0 como experimental. Las revisiones, licencias, recorridos y límites figuran en [Iteración 13](jornada-v2-13.md).

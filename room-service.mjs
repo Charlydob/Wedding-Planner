@@ -1,13 +1,13 @@
 import {roomTypes,tableSummary,weddingRoster,individualSeats} from './public/room-data.js';
 
-export function roomGeometry(raw,check,privateLabels=true){
+export function roomGeometry(raw,check,privateLabels=true,metric=false){
   check(Array.isArray(raw)&&raw.length<=250,'El plano admite hasta 250 elementos.');
   const ids=new Set();
   return raw.map((item,index)=>{
     check(item&&typeof item==='object'&&Object.hasOwn(roomTypes,item.type)&&typeof item.id==='string'&&/^[a-f0-9-]{36}$/.test(item.id)&&!ids.has(item.id),'Elemento de plano inválido.');
     ids.add(item.id);
     const {id,type,x,y,width,height,angle}=item;
-    check([[x,0,1000],[y,0,650],[width,6,1000],[height,6,650],[angle,0,359]].every(([v,min,max])=>Number.isFinite(v)&&v>=min&&v<=max),'Medidas de plano inválidas.');
+    check([[x,0,metric?3000:1000],[y,0,metric?3000:650],[width,6,metric?3000:1000],[height,6,metric?3000:650],[angle,0,359]].every(([v,min,max])=>Number.isFinite(v)&&v>=min&&v<=max),'Medidas de plano inválidas.');
     const name=privateLabels?item.name:roomTypes[type]+' '+(index+1);
     check(typeof name==='string'&&name.trim()&&name.length<=80,'Nombre de elemento inválido.');
     if(type==='table') check(Number.isInteger(item.capacity)&&item.capacity>=1&&item.capacity<=100&&['round','rectangle'].includes(item.shape),'Forma o capacidad inválida.');
@@ -17,7 +17,8 @@ export function roomGeometry(raw,check,privateLabels=true){
 }
 
 export function saveRoom(input,guests,check){
-  const items=roomGeometry(input.items,check);
+  const metric=input.metric===true;
+  const items=roomGeometry(input.items,check,true,metric);
   check(typeof input.name==='string'&&input.name.trim()&&input.name.length<=100,'Indica el nombre de la sala.');
   const image=input.reference??'';
   check(typeof image==='string'&&image.length<=1450000&&(!image||/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image)),'Usa una imagen PNG, JPEG o WebP de hasta 1 MB.');
@@ -52,5 +53,9 @@ export function saveRoom(input,guests,check){
   for(const table of tables) check(tableSummary(table,assignments,guests).used<=table.capacity,'La mesa '+table.name+' supera su capacidad.');
   const dimensions=input.dimensions??{width:20,length:13};
   check([dimensions.width,dimensions.length].every(value=>Number.isFinite(value)&&value>=3&&value<=60),'Las dimensiones deben estar entre 3 y 60 metros.');
-  return {name:input.name.trim(),items,reference:image,assignments,individual:true,dimensions:{width:dimensions.width,length:dimensions.length}};
+  const perimeter=input.perimeter??[];
+  check(Array.isArray(perimeter)&&perimeter.length<=64&&perimeter.every(point=>point&&[point.x,point.y].every(n=>Number.isFinite(n)&&n>=0&&n<=60)),'Perímetro inválido.');
+  const referenceBox=input.referenceBox;
+  check(!referenceBox||(image&&[referenceBox.x,referenceBox.y,referenceBox.width,referenceBox.height].every(n=>Number.isFinite(n)&&Math.abs(n)<=180)&&referenceBox.width>0&&referenceBox.height>0),'Escala de referencia inválida.');
+  return {name:input.name.trim(),items,reference:image,assignments,individual:true,metric,perimeter,...(referenceBox?{referenceBox:{x:referenceBox.x,y:referenceBox.y,width:referenceBox.width,height:referenceBox.height}}:{}),dimensions:{width:dimensions.width,length:dimensions.length}};
 }

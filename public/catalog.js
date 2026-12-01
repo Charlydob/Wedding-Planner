@@ -1,4 +1,5 @@
-import {presentDialog} from './interface.js';
+import {confirmAction,presentDialog} from './interface.js';
+import {architectureSource} from './architecture.js';
 const labels={experience:'Experiencia',quote:'Presupuesto comunicado',publicPrice:'Precio público orientativo',menu:'Menú',terms:'Condiciones',photo:'Fotografía propia',layout:'Plantilla de salón'};
 const money=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
 export async function bindCatalog({current,api,base,esc,flash,writable,load,prefill,canModerate}){
@@ -23,11 +24,12 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       (currentProvider?'<section class="panel"><h2>'+esc(currentProvider.name)+'</h2><p>'+esc(currentProvider.location)+' · '+esc(currentProvider.category)+'</p>'+
       '<p>'+esc(currentProvider.confidence)+(currentProvider.consulted?' · Consultada '+esc(currentProvider.consulted):'')+'</p>'+
       (currentProvider.source?'<p><a href="'+esc(currentProvider.source)+'" target="_blank" rel="noopener noreferrer">Consultar fuente</a></p>':'')+
+      (currentProvider.publishedPlanSource?'<p><a href="'+esc(currentProvider.publishedPlanSource)+'" target="_blank" rel="noopener noreferrer">Consultar plano en la web del establecimiento</a></p>':'')+
       (writable&&!existing?'<button type="button" data-private class="primary">Guardar en mis opciones</button>':existing?'<p>Ya está guardado en esta boda.</p>':'')+
       ' <button type="button" data-report="'+esc(currentProvider.id)+'" data-report-kind="provider">Denunciar ficha</button>'+
       '<h3>Precios y aportaciones</h3><p class="sub">Consulta las ofertas con el proveedor. Los presupuestos privados y contratos de esta boda permanecen aparte.</p>'+
       (stats?.median!=null?'<p>'+stats.count+' cuentas distintas · Mediana '+money.format(stats.median)+' por persona · Estimación de aportaciones sin verificación documental.</p>':'')+
-      (posts.length?'<div class="grid">'+posts.map(post=>'<article class="card"><h3>'+esc(labels[post.type])+'</h3><p>'+esc(post.confidence)+(post.type==='layout'?' · '+esc(({official:'Plano oficial',approximate:'Aproximado · aportaciones coincidentes',community:'Plano comunitario'})[post.provenance]??'Plano compartido'):'')+'</p>'+
+      (posts.length?'<div class="grid">'+posts.map(post=>'<article class="card"><h3>'+esc(labels[post.type])+'</h3><p>'+esc(post.confidence)+(post.type==='layout'?' · '+esc([post.room,post.count==null?'':post.count+' aportaciones',post.updated?.slice(0,10)].filter(Boolean).join(' · ')):'')+'</p>'+
         (typeof post.total==='number'?'<p><strong>'+money.format(post.total)+'</strong> '+(post.unit==='person'?'por persona':'total')+
           (post.attendees?' · '+post.attendees+' asistentes':'')+(post.perPerson!=null&&post.unit!=='person'?' · '+money.format(post.perPerson)+' por persona':'')+' · '+esc(post.date)+'</p>':'')+
         '<p class="preserve-lines">'+esc(post.text)+'</p>'+
@@ -41,7 +43,7 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       '<div class="form-grid" data-quote-fields><label>Importe (€)<input name="total" type="number" step="0.01" min="0" value="'+esc(prefill?.fixed??'')+'"></label>'+
       '<label>Unidad<select name="unit"><option value="total">Total</option><option value="person">Por persona</option></select></label><label>Asistentes<input name="attendees" type="number" min="1"></label>'+
       '<label>Fecha del precio<input name="date" type="date"></label></div>'+
-      '<label data-layout-consent><input type="checkbox" name="authorized"> Puedo compartir este plano. Se enviará solo el dibujo, con nombres genéricos.</label>'+
+      '<div data-layout-consent><label>Nombre público del salón<input name="room" maxlength="80"></label><label><input type="checkbox" name="authorized"> Puedo compartir la arquitectura del plano abierto. Se excluye la distribución de la boda.</label></div>'+
       '<label><input type="checkbox" name="consent" required> Quiero publicar esta aportación y he excluido datos privados.</label>'+
       '<button class="primary" type="submit">Enviar aportación</button></form></details></section>':'')+
       '<details class="panel"><summary>Dar de alta un proveedor</summary><form id="catalog-new" class="form-grid">'+
@@ -101,7 +103,11 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       }else{
         const data={...values,consent:values.consent==='on',authorized:values.authorized==='on',
           total:Number(values.total),attendees:values.attendees?Number(values.attendees):null};
-        if(data.type==='layout') data.items=(await api(base+'/room')).items;
+        if(data.type==='layout'){
+          const last=localStorage.getItem('wp-room:'+current.wedding.id);
+          const selected=last?await api(base+'/room/'+encodeURIComponent(last)).catch(()=>api(base+'/room')):await api(base+'/room');
+          Object.assign(data,architectureSource(selected));
+        }
         const result=await api('/api/catalog/'+active+'/posts','POST',data);
         prefill=null;
         flash(result.status==='published'?'Aportación publicada sin verificación independiente.':'Aportación en cuarentena automática.');
@@ -142,14 +148,15 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
         await api(base+'/supplier','POST',{name:provider.name,category:provider.category,location:provider.location,source:provider.source,state:'Pendiente',catalogId:provider.id});
         await load();flash('Proveedor guardado en la boda.');
       }
-      if(button.dataset.withdraw&&confirm('¿Retirar esta aportación del catálogo?')){
+      if(button.dataset.withdraw&&await confirmAction('¿Retirar esta aportación del catálogo?')){
         await api('/api/catalog/'+button.dataset.withdraw+'/'+button.dataset.scope,'DELETE');
         await refresh();
       }
-      if(button.dataset.useLayout&&confirm('¿Sustituir el plano y las asignaciones por esta plantilla?')){
-        const layout=await api(base+'/room');
-        const post=posts.find(item=>item.id===button.dataset.useLayout);
-        await api(base+'/room','PUT',{name:'Plantilla de '+find().name,items:post.items,assignments:[],rev:layout.rev});
+      if(button.dataset.useLayout&&await confirmAction('Se creará una distribución nueva a partir de esta arquitectura. ¿Continuar?')){
+        const provider=find(),post=posts.find(item=>item.id===button.dataset.useLayout);
+        const venue=current.records.find(item=>item.kind==='supplier'&&item.catalogId===provider.id&&item.category==='Pazo');
+        const name=('Plantilla de '+provider.name).slice(0,100);
+        await api(base+'/rooms','POST',{action:'import',provider:provider.id,template:post.id,name,room:post.room??'Salón',venue:venue?.id??''});
         flash('Plantilla importada. La encontrarás en Organización → Plano y mesas.');
       }
     }catch(error){flash(error.message);}

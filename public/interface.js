@@ -108,3 +108,84 @@ export async function uploadPrivatePhoto(base,file){
   if(!response.ok) throw Error(data.error);
   return data.id;
 }
+
+export function confirmAction(message,{title='Confirmar acción',label='Confirmar'}={}){
+  const previous=document.activeElement, modal=document.createElement('dialog');
+  document.body.append(modal);
+  return new Promise(resolve=>{
+    const body=document.createElement('p');body.textContent=message;
+    const action=document.createElement('button');action.textContent=label;
+    presentDialog(modal,{id:'confirm-action-title',text:title},body.outerHTML,'<button type="button" data-dialog-close autofocus>Cancelar</button><button type="button" class="primary" data-confirm>'+action.innerHTML+'</button>');
+    modal.querySelector('[data-confirm]').onclick=()=>modal.close('accepted');
+    modal.addEventListener('close',()=>{const accepted=modal.returnValue==='accepted';modal.remove();if(previous?.isConnected) previous.focus({preventScroll:true});resolve(accepted);},{once:true});
+  });
+}
+
+let activeSelect;
+function enhanceSelect(select){
+  if(!select.parentElement||select.parentElement.matches('.select-ui')||select.multiple||select.size>1) return;
+  const label=select.getAttribute('aria-label')??select.labels?.[0]?.firstChild?.textContent?.trim()??'Opción';
+  const wrapper=document.createElement('span');wrapper.className='select-ui';
+  select.before(wrapper);wrapper.append(select);
+  select.tabIndex=-1;select.setAttribute('aria-hidden','true');
+  const trigger=document.createElement('button');trigger.type='button';trigger.className='select-trigger';trigger.setAttribute('aria-expanded','false');
+  const caption=document.createElement('span');trigger.append(caption);
+  const popup=document.createElement('span');popup.className='select-popup';popup.hidden=true;
+  const list=document.createElement('span');list.className='select-list';
+  const filter=document.createElement('input');filter.type='search';filter.placeholder='Buscar…';filter.setAttribute('aria-label','Buscar opción');
+  popup.append(filter,list);wrapper.append(trigger,popup);
+  const sync=()=>{caption.textContent=select.selectedOptions[0]?.label??'Elegir';trigger.setAttribute('aria-label',label+' · '+caption.textContent);trigger.disabled=select.disabled;};
+  function close(focus=false){
+    popup.hidden=true;trigger.setAttribute('aria-expanded','false');
+    if(activeSelect?.wrapper===wrapper) activeSelect=null;
+    if(focus) trigger.focus({preventScroll:true});
+  }
+  function fill(){
+    list.replaceChildren();
+    const term=filter.value.trim().toLocaleLowerCase('es');
+    for(const option of select.options){
+      if(option.hidden||!option.label.toLocaleLowerCase('es').includes(term)) continue;
+      const row=document.createElement('button');row.type='button';row.textContent=option.label;
+      row.disabled=option.disabled||option.parentElement.disabled===true;
+      row.setAttribute('aria-pressed',String(option.selected));
+      row.onclick=()=>{
+        select.selectedIndex=option.index;sync();close(true);
+        select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}));
+      };
+      list.append(row);
+    }
+    if(!list.children.length) list.textContent='Sin resultados';
+  }
+  function open(){
+    activeSelect?.close();activeSelect={wrapper,close};filter.value='';filter.hidden=select.options.length<9;
+    fill();popup.hidden=false;trigger.setAttribute('aria-expanded','true');
+    const scrollParent=wrapper.closest('.dialog-body');
+    if(scrollParent&&popup.getBoundingClientRect().bottom>scrollParent.getBoundingClientRect().bottom) popup.scrollIntoView({block:'nearest'});
+    (filter.hidden?(list.querySelector('[aria-pressed=true]:not(:disabled)')??list.querySelector('button:not(:disabled)')):filter)?.focus({preventScroll:true});
+  }
+  trigger.onclick=()=>popup.hidden?open():close(true);
+  filter.addEventListener('input',fill);
+  filter.addEventListener('change',event=>event.stopPropagation());
+  select.addEventListener('change',sync);
+  select.addEventListener('invalid',()=>trigger.focus());
+  new MutationObserver(sync).observe(select,{subtree:true,childList:true,attributes:true,characterData:true});
+  wrapper.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&!popup.hidden){event.preventDefault();event.stopPropagation();close(true);}
+    if(event.key==='Tab'&&!popup.hidden){close();return;}
+    if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key)||filter===event.target&&['Home','End'].includes(event.key)) return;
+    if(popup.hidden){event.preventDefault();open();return;}
+    const rows=[...list.querySelectorAll('button:not(:disabled)')];if(!rows.length) return;
+    event.preventDefault();
+    const index=rows.indexOf(document.activeElement);
+    rows[event.key==='Home'?0:event.key==='End'?rows.length-1:Math.max(0,Math.min(rows.length-1,index+(event.key==='ArrowDown'?1:-1)))].focus();
+  });
+  sync();
+}
+document.addEventListener('click',event=>{if(activeSelect&&!activeSelect.wrapper.contains(event.target)) activeSelect.close();});
+new MutationObserver(records=>{
+  for(const record of records) for(const node of record.addedNodes) if(node.nodeType===1){
+    if(node.matches('select')) enhanceSelect(node);
+    else for(const select of node.querySelectorAll('select')) enhanceSelect(select);
+  }
+}).observe(document.body,{childList:true,subtree:true});
+for(const select of document.querySelectorAll('select')) enhanceSelect(select);

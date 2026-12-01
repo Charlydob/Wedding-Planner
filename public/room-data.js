@@ -7,6 +7,7 @@ export function toLocal(point,item){
 }
 export const roomObjects={
   table:{label:'Mesa',size:[110,92],asset:'round'},
+  column:{label:'Columna',size:[26,26],asset:'wall'},
   chair:{label:'Silla',size:[35,35],asset:'chair'},
   floral:{label:'Centro floral',size:[45,37],asset:'floral'},
   floor:{label:'Suelo',size:[350,250],asset:'floor'},

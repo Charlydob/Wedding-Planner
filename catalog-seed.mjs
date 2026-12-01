@@ -1,5 +1,6 @@
 export const consulted='2026-11-30';
 export const catalogSeed=[
+  {id:'san-lorenzo-santiago',name:'Pazo de San Lorenzo',category:'Pazo',location:'Santiago de Compostela',consulted:'2026-12-01',source:'https://www.pazodesanlorenzo.com/el-pazo/',publishedPlanSource:'https://www.pazodesanlorenzo.com/wp-content/uploads/2014/07/Planos-Pazo.pdf'},
   {id:'vilaboa',name:'Pazo de Vilaboa',category:'Pazo',location:'Culleredo',source:'https://www.pazodevilaboa.es/bodas/'},
   {id:'santa-cruz-mondoi',name:'Pazo de Santa Cruz de Mondoi',category:'Pazo',location:'Mondoi, Oza-Cesuras',source:'https://pazodesantacruz.com/tu-boda/'},
   {id:'a-mar-eventos',name:'A Mar Eventos',category:'Pazo',location:'Monte de San Pedro, A Coruña',source:'https://amareventos.com/'},

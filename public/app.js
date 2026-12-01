@@ -6,7 +6,7 @@ import {bindRoom,weddingAttendance} from './room.js';
 import {accountPage} from './account.js';
 import {bindCatalog,publicCatalog} from './catalog.js';
 import {calendarDay, daysUntil, planningSummary} from './dashboard.js';
-import {calendarControl,fileControl,presentDialog,uploadPrivatePhoto} from './interface.js';
+import {calendarControl,confirmAction,fileControl,presentDialog,uploadPrivatePhoto} from './interface.js';
 import {optionPicker,bindOptionPickers} from './editor-options.js';
 
 const root = document.querySelector('#root');
@@ -45,6 +45,7 @@ const pairs = arr => arr.map(value=>[value,value]);
 const optionLabel=(key,id)=>current?.editorOptions?.[key]?.find(entry=>entry.id===id)?.name??id;
 const serviceLabel=key=>{const [cat,...rest]=key.split(' / ');return [optionLabel('category',cat),...rest].join(' / ');};
 const optionEntries=key=>current?.editorOptions?.[key]??[];
+const focusFilter=id=>queueMicrotask(()=>document.getElementById(id)?.closest('.select-ui')?.querySelector('.select-trigger')?.focus());
 const select = (id, label, entries, value) => '<label>'+esc(label)+'<select id="'+id+'">'+options(entries,value)+'</select></label>';
 function flash(message) {
   notice.textContent = message;
@@ -243,7 +244,7 @@ function agenda(){
   const groups=timelineGroup==='yes'?Map.groupBy(rows,row=>row.place||'Sin ubicación'):new Map([['',rows]]);
   return '<div class="toolbar"><h1>Cronología</h1>'+add('event')+'</div><div class="timeline-controls">'+select('timelineFilter','Tipo',[['','Todos'],...pairs(['Tarea','Proveedor','Boda']),...optionEntries('eventType').map(entry=>['event:'+entry.id,entry.name]).sort((a,b)=>a[1].localeCompare(b[1],'es'))],timelineFilter)+
     select('timelineOrder','Orden',[['date','Fecha'],['name','Nombre']],timelineOrder)+select('timelineGroup','Agrupar por lugar',[['no','No'],['yes','Sí']],timelineGroup)+'</div>'+
-    (rows.length?[...groups].map(([label,items])=>'<section class="panel">'+(label?'<h2>'+esc(label)+'</h2>':'')+'<ul class="editorial-list">'+items.map(item=>'<li><div>'+rowLink(item)+'<small>'+esc([item.kind==='event'?optionLabel('eventType',item.type):item.type,item.time,item.place].filter(Boolean).join(' · '))+'</small></div><time>'+date(item.date)+'</time>'+rowMenu(item)+'</li>').join('')+'</ul></section>').join(''):empty('Sin actividades para mostrar.'));
+    (rows.length?[...groups].map(([label,items])=>'<section class="panel">'+(label?'<h2>'+esc(label)+'</h2>':'')+'<ul class="editorial-list timeline-list">'+items.map(item=>'<li><div>'+rowLink(item)+'<small>'+esc([item.kind==='event'?optionLabel('eventType',item.type):item.type,item.time,item.place].filter(Boolean).join(' · '))+'</small></div><time>'+date(item.date)+'</time>'+(rowMenu(item)||'<span aria-hidden="true"></span>')+'</li>').join('')+'</ul></section>').join(''):empty('Sin actividades para mostrar.'));
 }
 
 function accessPage() {
@@ -318,7 +319,7 @@ function render() {
   const invite = inviteToken ? '<section class="demo">Hay una invitación para esta cuenta. '+btn('Aceptar invitación','accept')+' '+btn('Descartar','discard')+'</section>' : '';
   const parent = sectionOf[tab] ?? tab;
   root.innerHTML = '<div class="shell'+(current?' has-nav':'')+' '+(tab==='Mesas'?'floor-page':'')+'"><header class="topbar"><div class="topbar-inner">'+
-    '<div class="sidebar-brand"><img src="/botanical.webp" alt="" class="brand-leaf"><button class="wordmark" type="button" data-action="tab" data-id="Inicio">Nuestra Boda <span aria-hidden="true">♡</span></button>'+
+    '<div class="sidebar-brand"><img src="/botanical.webp" alt="" class="brand-leaf"><button class="wordmark" type="button" data-action="tab" data-id="Inicio">Nuestra boda</button>'+
     (current?'<p class="sidebar-couple">'+esc(current.wedding.name)+'</p><p class="sidebar-date">'+date(current.wedding.date)+'</p>'+(current.wedding.demo?'<p class="sidebar-sample">Ejemplo ficticio</p>':''):'')+
     '<img src="/pazo.webp" alt="" class="brand-house"></div>'+
     (weddings.length>1 ? select('wedding','Boda activa',weddings.map(w=>[w.id,w.name]),current?.wedding.id):'')+
@@ -584,7 +585,7 @@ dialog.addEventListener('click',async event=>{
     [...form.querySelectorAll('[data-select-cover]')].find(item=>item.dataset.selectCover===selection)?.focus();
     return;
   }
-  if(!confirm(form.dataset.mode==='venue-photo'?'¿Retirar esta fotografía del espacio?':'¿Eliminar esta fotografía personal?')) return;
+  if(!await confirmAction(form.dataset.mode==='venue-photo'?'¿Retirar esta fotografía del espacio?':'¿Eliminar esta fotografía personal?')) return;
   try{
     const id=button.dataset.removeCover;
     current.coverGallery=await api(base()+'/cover-gallery/'+id,'DELETE');
@@ -631,7 +632,7 @@ document.addEventListener('change',async event=>{
     }
     if(id==='attendance-basis'){
       await api(base()+'/wedding-preferences','PUT',{fromRsvp:value==='confirmed'});
-      await load();document.querySelector('#attendance-basis')?.focus();
+      await load();focusFilter('attendance-basis');
     }
     if(dataset.taskCheck){
       const task=list('task').find(item=>item.id===dataset.taskCheck);
@@ -646,14 +647,14 @@ document.addEventListener('change',async event=>{
         await api(base()+'/supplier/'+item.id,'PUT',{...item,state:value,bookingStage:'',paymentStage:''});await load();
       }
     }
-    if(id==='timelineFilter'){timelineFilter=value;render();document.getElementById(id)?.focus();}
-    if(id==='timelineOrder'){timelineOrder=value;render();document.getElementById(id)?.focus();}
-    if(id==='timelineGroup'){timelineGroup=value;render();document.getElementById(id)?.focus();}
+    if(id==='timelineFilter'){timelineFilter=value;render();focusFilter(id);}
+    if(id==='timelineOrder'){timelineOrder=value;render();focusFilter(id);}
+    if(id==='timelineGroup'){timelineGroup=value;render();focusFilter(id);}
     if (id==='wedding') {tab='Inicio';category='';scenario='';reference='';simulation=null;await load(value);}
-    if (id==='reference') {reference=value;render();document.querySelector('#reference')?.focus();}
+    if (id==='reference') {reference=value;render();focusFilter('reference');}
     if (id==='simulation') {simulation=value===''?null:Math.max(0,Math.min(100000,Math.trunc(Number(value))));render();document.querySelector('#simulation')?.focus();}
-    if (id==='scenario') {scenario=value;simulation=null;render();document.querySelector('#scenario').focus();}
-    if (id==='category') {category=value;render();document.querySelector('#category').focus();}
+    if (id==='scenario') {scenario=value;simulation=null;render();focusFilter('scenario');}
+    if (id==='category') {category=value;render();focusFilter('category');}
   } catch(error) {flash(error.message);}
 });
 try {

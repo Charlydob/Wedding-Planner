@@ -1,3 +1,4 @@
+import {confirmAction} from './interface.js';
 import {guestColumns,guestTypes,fromCell,csvRows,cellText,exportCsv} from './guest-data.js';
 
 export function guestGrid(ctx) {
@@ -85,7 +86,7 @@ export function guestGrid(ctx) {
       options:element.querySelector('[data-options]')?.value.split('|').map(option=>option.trim()).filter(Boolean)??col.options};
   });
   async function remove(rowsToRemove){
-    if(!rowsToRemove.length||!confirm('¿Eliminar las filas seleccionadas?')) return;
+    if(!rowsToRemove.length||!await confirmAction('¿Eliminar las filas seleccionadas?')) return;
     await busy;
     const ids=rowsToRemove.map(row=>row.id).filter(Boolean);
     if(ids.length) await persist([],ids);

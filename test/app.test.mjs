@@ -1,3 +1,5 @@
+import {architectureSource,recommendArchitectures} from '../public/architecture.js';
+import {contributionData} from '../catalog-service.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -36,6 +38,23 @@ test('CSV, paquete complementario y detección de enlaces privados',()=>{
   ];
   assert.equal(budget(suppliers,[],{limit:2000},{choices:{Catering:'c','Decoración':'d'}}).estimated,175000);
   assert.ok(communityFlags({text:'https://example.test/rsvp/#secret'}).includes('Posibles datos privados'));
+});
+
+test('las plantillas agrupan orientaciones y excluyen la distribución privada',()=>{
+  const rect=[{x:1,y:1},{x:11,y:1},{x:11,y:7},{x:1,y:7}];
+  const door={id:'601f611c-54be-4b63-92af-d73389210d5c',type:'door',x:50,y:200,width:55,height:30,angle:90,name:'Privado'};
+  const initial={metric:true,dimensions:{width:12,length:8,notes:'Privado'},perimeter:rect,items:[door,{type:'table',name:'Nombre privado'}],assignments:[{guest:'Privado'}]};
+  const shape=architectureSource(initial);
+  assert.deepEqual(shape.dimensions,{width:12,length:8});
+  assert.equal(shape.items.length,1);
+  assert.equal(shape.items[0].name,'door');
+  assert.equal(shape.assignments,undefined);
+  const published=contributionData({...initial,type:'layout',consent:true,authorized:true,room:'Salón de prueba',text:'Nota privada'},(value,message)=>assert.ok(value,message));
+  assert.equal(published.text,undefined);assert.equal(published.dimensions.notes,undefined);
+  const rotated={...published, dimensions:{width:8,length:12},perimeter:rect.map(p=>({x:8-p.y,y:p.x})),items:[{...door,x:200,y:50,angle:180}]};
+  const far={...published,items:[{...door,x:550,y:100}]};
+  const records=[published,rotated,far].map((data,i)=>({id:'p'+i,author:'u'+i,created:'2026-12-01',data}));
+  assert.deepEqual(recommendArchitectures(records,String).map(item=>item.count),[2,1]);
 });
 
 test('el progreso no cambia al añadir otra alternativa de la misma categoría',()=>{
@@ -216,6 +235,15 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   assert.equal((await request(scoped,'GET',null,reader)).value.records.find(item=>item.id===task).category,'Otros');
 
   const gallery=scoped+'/cover-gallery';
+  const privatePlan={action:'create',venue:p,name:'Distribución privada',room:'Salón'};
+  assert.equal((await request('/api/w/'+other+'/rooms','POST',privatePlan,stranger)).status,400);
+  const created=(await request(scoped+'/rooms','POST',privatePlan,editor)).value.created;
+  const beforeRename=(await request(scoped+'/room/'+created,'GET',null,reader)).value;
+  assert.equal(beforeRename.venue,p);
+  assert.deepEqual(beforeRename.dimensions,{width:10,length:10});
+  assert.equal((await request(scoped+'/rooms','POST',{action:'rename',id:created,name:'Alternativa privada'},editor)).status,200);
+  assert.equal((await request(scoped+'/room/'+created,'PUT',beforeRename,editor)).status,409);
+  assert.equal((await request('/api/w/'+other+'/room/'+created,'GET',null,stranger)).status,404);
   const venuePhoto={media:portrait,supplier:p,authorized:true};
   assert.equal((await request(gallery,'POST',venuePhoto,editor)).status,403);
   assert.equal((await request(gallery,'POST',{...venuePhoto,authorized:false},owner.cookie)).status,400);

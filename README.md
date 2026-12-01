@@ -1,5 +1,7 @@
 # Cuaderno de boda
 
+La vista de prueba utiliza Node.js 22.16 o posterior. Ejecuta `npm ci` antes del primer arranque y `npm run preview` para abrir la boda ficticia en http://127.0.0.1:3068/. La vista 3D usa WebGL y la importación PDF renderiza localmente la página seleccionada.
+
 PWA privada en español para organizar varias bodas desde una cuenta. Cada boda tiene sus propios proveedores, escenarios, pagos, tareas, agenda, lista de invitados y documentos.
 
 ## Uso local

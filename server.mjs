@@ -6,6 +6,7 @@ import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'no
 import { promisify } from 'node:util';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import {architectureSource,recommendArchitectures} from './public/architecture.js';
 import { categories, phases, states, committedStates, rsvp, fields, quote, serviceKey, supplierState, includedServices } from './public/model.js';
 import { defaultTheme, themes } from './public/themes.js';
 import { guestConfig, guestPatch } from './guest-service.mjs';
@@ -110,25 +111,32 @@ const get = (sql,...args) => db.prepare(sql).get(...args);
 const all = (sql,...args) => db.prepare(sql).all(...args);
 const run = (sql,...args) => db.prepare(sql).run(...args);
 const unpack = row => ({...JSON.parse(row.data),id:row.id});
-for(const item of catalogSeed) run('INSERT OR IGNORE INTO catalog_entries VALUES(?,NULL,?,?)',item.id,JSON.stringify({...item,consulted,confidence:'Fuente oficial'}),'published');
+for(const item of catalogSeed) run('INSERT OR IGNORE INTO catalog_entries VALUES(?,NULL,?,?)',item.id,JSON.stringify({...item,consulted:item.consulted??consulted,confidence:'Fuente oficial'}),'published');
 const moderators=new Set((process.env.CATALOG_MODERATORS??'').split(',').map(id=>id.trim()).filter(Boolean));
 const canModerate=user=>!!user&&(preview||moderators.has(user.id));
 const publicProviders = () => all("SELECT id,data FROM catalog_entries WHERE status='published' ORDER BY rowid DESC LIMIT 300").map(row=>{const {flags,...data}=unpack(row);return data;});
+const layoutSuggestions=new Map();
 const publishedPosts = id => {
   const provider=unpack(get('SELECT id,data FROM catalog_entries WHERE id=?',id));
-  const official=[...(provider.prices??[]),...(provider.officialLayouts??[]).map(plan=>({...plan,type:'layout',provenance:'official',confidence:'Plano oficial · uso autorizado'}))];
-  const posts=all("SELECT id,data,created FROM catalog_posts WHERE provider=? AND status='published' ORDER BY created DESC LIMIT 100",id)
-    .map(row=>{const {flags,...data}=unpack(row);return {...data,created:row.created,confidence:'Aportación no verificada'};});
-  const layouts=all("SELECT author,data FROM catalog_posts WHERE provider=? AND status='published' AND json_extract(data,'$.type')='layout' LIMIT 100",id);
-  const fingerprint=items=>JSON.stringify((items??[]).map(item=>[item.type,item.shape??'',item.capacity??0,...[item.x,item.y,item.width,item.height,item.angle].map(value=>Math.round(value/10))]).sort((a,b)=>String(a).localeCompare(String(b))));
-  const counts=new Map();
-  for(const row of layouts){
-    const key=fingerprint(JSON.parse(row.data).items);
-    if(!counts.has(key)) counts.set(key,new Set());
-    counts.get(key).add(row.author);
+  const official=[...(provider.prices??[]),...(provider.officialLayouts??[]).map(plan=>({id:plan.id,room:plan.room,type:'layout',...architectureSource(plan),provenance:'official',confidence:'Plano oficial',updated:plan.updated}))];
+  const posts=all("SELECT id,author,data,created FROM catalog_posts WHERE provider=? AND status='published' ORDER BY created DESC LIMIT 100",id)
+    .map(row=>({...row,data:JSON.parse(row.data)}));
+  const layouts=posts.filter(row=>row.data.type==='layout').filter(row=>architectureSource(row.data).items.length||row.data.perimeter?.length>=3);
+  const fingerprint=layouts.map(row=>row.id).join(',');
+  let cache=layoutSuggestions.get(id);
+  if(!cache||cache.fingerprint!==fingerprint){
+    const plans=recommendArchitectures(layouts,normalize).map(group=>{
+    const row=layouts.find(item=>item.id===group.representative);
+    return {id:row.id,type:'layout',room:row.data.room??'Salón',...architectureSource(row.data),updated:group.updated,count:group.count,
+      provenance:group.count>=2?'corroborated':'approximate',confidence:group.count>=2?'Plano comunitario corroborado':'Plano comunitario aproximado'};
+    });
+    cache={fingerprint,plans};
+    if(layoutSuggestions.size>=64) layoutSuggestions.delete(layoutSuggestions.keys().next().value);
+    layoutSuggestions.set(id,cache);
   }
-  return [...official,...posts.map(post=>post.type==='layout'?{...post,
-    provenance:(counts.get(fingerprint(post.items))?.size??0)>=2?'approximate':'community'}:post)];
+  return [...official,...cache.plans,...posts.filter(row=>row.data.type!=='layout').map(row=>{
+    const {flags,...data}=row.data;return {...data,id:row.id,created:row.created,confidence:'Aportación no verificada'};
+  })];
 };
 function communityStats(id){
   const rows=all("SELECT author,data FROM catalog_posts WHERE provider=? AND status='published' ORDER BY created DESC LIMIT 500",id);
@@ -264,7 +272,7 @@ function weddingRooms(w){
   set.activeRooms??={[current.room??current.name]:set.active};
   return set;
 }
-const activeRooms=set=>Object.values(set.activeRooms).map(id=>set.plans[id]).filter(Boolean);
+const activeRooms=(set,venue=set.plans[set.active]?.venue??'')=>[...new Set(Object.values(set.activeRooms))].map(id=>set.plans[id]).filter(plan=>plan&&(plan.venue??'')===venue);
 function activeSeats(set,guests){
   const result=new Map();
   const rooms=activeRooms(set);
@@ -327,6 +335,8 @@ const staticFiles = {
   '/places.json':['places.json','application/json; charset=utf-8'],
   '/room-art.js':['room-art.js','text/javascript; charset=utf-8'],
   '/interface.js':['interface.js','text/javascript; charset=utf-8'],
+  '/architecture.js':['architecture.js','text/javascript; charset=utf-8'],
+  '/room-3d.js':['room-3d.js','text/javascript; charset=utf-8'], '/plan-geometry.js':['plan-geometry.js','text/javascript; charset=utf-8'], '/plan-gestures.js':['plan-gestures.js','text/javascript; charset=utf-8'],
   '/editor-options.js':['editor-options.js','text/javascript; charset=utf-8'],
   '/room-atlas.webp':['room-atlas.webp','image/webp'], '/pazo.webp':['pazo.webp','image/webp'],
   '/room.js':['room.js','text/javascript; charset=utf-8'], '/room-data.js':['room-data.js','text/javascript; charset=utf-8'],
@@ -338,6 +348,17 @@ const staticFiles = {
   '/icon-192.png':['icon-192.png','image/png'], '/icon-512.png':['icon-512.png','image/png'], '/offline.html':['offline.html','text/html; charset=utf-8']
 };
 const assets = Object.fromEntries(Object.entries(staticFiles).map(([path,[file,mime]])=>[path,[readFileSync(new URL('./public/'+file,import.meta.url)),mime]]));
+const vendorFiles={
+  '/vendor/three.module.js':'three/build/three.module.js','/vendor/three.core.js':'three/build/three.core.js',
+  '/vendor/OrbitControls.js':'three/examples/jsm/controls/OrbitControls.js',
+  '/vendor/pdf.min.mjs':'pdfjs-dist/build/pdf.min.mjs','/vendor/pdf.worker.min.mjs':'pdfjs-dist/build/pdf.worker.min.mjs'
+};
+for(const [path,file] of Object.entries(vendorFiles)){
+  const source=readFileSync(new URL('./node_modules/'+file,import.meta.url),'utf8');
+  assets[path]=[Buffer.from(file.endsWith('/OrbitControls.js')?source.replace("from 'three'","from './three.module.js'"):source),'text/javascript; charset=utf-8'];
+}
+for(const [name,file] of Object.entries({'three':'three/LICENSE','pdfjs':'pdfjs-dist/LICENSE'}))
+  assets['/vendor/'+name+'.license.txt']=[readFileSync(new URL('./node_modules/'+file,import.meta.url)),'text/plain; charset=utf-8'];
 const reply = (res,status,data) => {
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});
   res.end(JSON.stringify(data));
@@ -813,10 +834,10 @@ async function handle(req,res) {
     const collection=()=>weddingRooms(w);
     const people=()=>all("SELECT id,data FROM records WHERE wedding=? AND kind='guest'",w).map(unpack);
     const snapshot=(plan,guests)=>({...plan,assignments:individualSeats(plan,guests),individual:true});
-    const summary=set=>({active:set.active,activePlans:Object.values(set.activeRooms),plans:Object.entries(set.plans).map(([id,plan])=>({id,name:plan.name,room:plan.room??plan.name}))});
-    const checkActive=(set,guests)=>{
+    const summary=set=>({active:set.active,activePlans:activeRooms(set).map(plan=>Object.entries(set.plans).find(([,item])=>item===plan)[0]),plans:Object.entries(set.plans).map(([id,plan])=>({id,name:plan.name,room:plan.room??plan.name,venue:plan.venue??'',updated:plan.updated,preview:(plan.items??[]).filter(item=>item.type==='table').slice(0,35).map(({x,y,shape})=>({x,y,shape})),dimensions:plan.dimensions,metric:plan.metric}))});
+    const checkActive=(set,guests,venue)=>{
       const seen=new Set();
-      for(const plan of activeRooms(set)){
+      for(const plan of activeRooms(set,venue)){
         for(const row of individualSeats(plan,guests)){
           check(!seen.has(row.guest),'Una persona ya tiene asiento en otra sala activa.');
           seen.add(row.guest);
@@ -832,18 +853,32 @@ async function handle(req,res) {
           check(typeof input.id==='string'&&Object.hasOwn(set.plans,input.id),'Distribución inexistente.');
           set.active=input.id;
           const plan=set.plans[input.id];
-          set.activeRooms={...set.activeRooms,[plan.room??plan.name]:input.id};
+          set.activeRooms={...set.activeRooms,[plan.venue?plan.venue+'\u0001'+(plan.room??plan.name):plan.room??plan.name]:input.id};
           checkActive(set,people());
+        }else if(input.action==='rename'){
+          check(Object.hasOwn(set.plans,input.id)&&typeof input.name==='string'&&input.name.trim()&&input.name.length<=100,'Indica un nombre para la distribución.');
+          set.plans[input.id]={...set.plans[input.id],name:input.name.trim(),rev:set.plans[input.id].rev+1,updated:new Date().toISOString()};
         }else if(input.action==='delete'){
           check(typeof input.id==='string'&&!Object.values(set.activeRooms).includes(input.id)&&Object.hasOwn(set.plans,input.id),'Activa otra distribución antes de eliminar esta.');
           delete set.plans[input.id];
         }else{
           const limit=accountPreferences(user.id).features.advancedLayouts?12:4;
-          check(['create','copy'].includes(input.action)&&Object.keys(set.plans).length<limit,'Has alcanzado el límite de distribuciones de tu plan.');
-          check(typeof input.name==='string'&&input.name.trim()&&input.name.length<=100&&typeof input.room==='string'&&input.room.trim()&&input.room.length<=100,'Indica sala y nombre de distribución.');
+          check(['create','copy','import'].includes(input.action)&&Object.keys(set.plans).length<limit,'Has alcanzado el límite de distribuciones de tu plan.');
+          check(typeof input.name==='string'&&input.name.trim()&&input.name.length<=100&&typeof input.room==='string'&&input.room.trim()&&input.room.length<=100&&!/[\u0000-\u001f]/u.test(input.room),'Indica sala y nombre de distribución.');
           if(input.action==='copy') check(typeof input.id==='string'&&Object.hasOwn(set.plans,input.id),'Distribución inexistente.');
-          const key=randomUUID(), from=input.action==='copy'?set.plans[input.id]:blank;
-          set.plans[key]={...from,name:input.name.trim(),room:input.room.trim(),rev:0};
+          const key=randomUUID();
+          let from=input.action==='copy'?set.plans[input.id]:{...blank,metric:true,dimensions:{width:10,length:10},perimeter:[]};
+          const venue=input.venue??from.venue??'';
+          const venueRecord=typeof venue==='string'&&venue?record(w,venue,'supplier'):null;
+          check(typeof venue==='string'&&(!venue||venueRecord&&unpack(venueRecord).category==='Pazo'||input.action==='copy'&&venue===from.venue),'Establecimiento inexistente en esta boda.');
+          if(input.action==='import'){
+            check(typeof input.provider==='string'&&get("SELECT 1 FROM catalog_entries WHERE id=? AND status='published'",input.provider),'Establecimiento del catálogo inexistente.');
+            check(!venueRecord||unpack(venueRecord).catalogId===input.provider,'La plantilla pertenece a otro establecimiento.');
+            const template=publishedPosts(input.provider).find(post=>post.type==='layout'&&post.id===input.template);
+            check(template,'Plantilla publicada no disponible.');
+            from={...from,...saveRoom({...template,name:input.name,assignments:[],individual:true},people(),check)};
+          }
+          set.plans[key]={...from,venue,name:input.name.trim(),room:input.room.trim(),rev:0,updated:new Date().toISOString()};
           saveSetting(w,'room-set',set);
           return {...summary(set),created:key};
         }
@@ -864,9 +899,9 @@ async function handle(req,res) {
         const old=set.plans[selected];
         if(input.rev!==old.rev) fail(409,'El plano cambió en otra sesión. Vuelve a abrirlo antes de guardar.');
         const guests=people();
-        const result={...saveRoom(input,guests,check),room:old.room??old.name,rev:old.rev+1};
+        const result={...saveRoom(input,guests,check),room:old.room??old.name,venue:old.venue??'',updated:new Date().toISOString(),rev:old.rev+1};
         set.plans[selected]=result;
-        if(Object.values(set.activeRooms).includes(selected)) checkActive(set,guests);
+        if(Object.values(set.activeRooms).includes(selected)) checkActive(set,guests,result.venue);
         saveSetting(w,'room-set',set);
         return result;
       }));

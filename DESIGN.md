@@ -7,3 +7,7 @@ En móvil, el inicio prioriza la portada seguida de planificación, presupuesto 
 El plano usa los objetos ilustrados existentes. Diseño y Organización comparten el plano y tienen herramientas propias. El inspector es adyacente en escritorio y se sitúa inmediatamente debajo del plano en móvil. Las transformaciones ofrecen respuesta continua y la lista de ocupantes mantiene accesibles sus menús y el botón para retirar a una persona. Los cambios de sala y de distribución tienen un diálogo propio.
 
 Referencias del propietario: Biblia visual de app nupcial floral, Collage UI de Wedding Planner V2 y Rediseño editorial de app de bodas. La app utiliza ilustración original, no las imágenes de referencia como superficies interactivas.
+
+## Iteración 13 · Plano y vista espacial
+
+La vista de construcción conserva la ilustración de papelería y utiliza una escala física uniforme. La vista 3D comparte los objetos, dimensiones y arquitectura del plano. Los salones y distribuciones permanecen visibles en el selector. Biblioteca compacta siempre a mano en Diseño, inspector adyacente y confirmaciones dentro de la aplicación. En el plano, las mesas numeradas usan dos líneas sobre un fondo opaco. Las barras secundarias y el estado completado toman su color del acento activo.
