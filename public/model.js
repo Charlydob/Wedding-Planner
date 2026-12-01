@@ -4,10 +4,10 @@ export const states = ['Pendiente','Contactado','Respuesta','Visita o degustaci�
 export const committedStates = states.slice(6, 9);
 export const rsvp = ['Pendiente','Confirmado','No asiste'];
 export const fields = {
-  wedding: {name:'Nombre',place:'Lugar',date:'Fecha',limit:'Presupuesto total (€)',headcount:'Invitados estimados',fromRsvp:'Presupuestar con personas confirmadas por RSVP'},
+  wedding: {name:'Nombre',place:'Lugar',date:'Fecha',limit:'Presupuesto total (€)',headcount:'Invitados estimados',fromRsvp:'Presupuestar con personas confirmadas por RSVP',requiredServices:'Servicios necesarios (uno por línea)',coverId:'Fotografía'},
   supplier: {name:'Proveedor',category:'Categoría',service:'Servicio dentro de la categoría',state:'Estado histórico',contactStage:'Contacto',negotiationStage:'Negociación',bookingStage:'Contratación',paymentStage:'Pago',source:'Fuente',catalogId:'Proveedor del catálogo',location:'Ubicación',includes:'Servicios incluidos (clave por línea)',fixed:'Precio fijo (€)',per:'Precio por invitado (€)',minimum:'Mínimo de facturación (€)',extras:'Extras (€)',vat:'IVA (%)',deposit:'Anticipo previsto (€)',contract:'Importe acordado con IVA (€)',deadline:'Fecha límite',contact:'Contacto',availability:'Disponibilidad',capacity:'Capacidad',external:'Catering externo',compatible:'Caterings compatibles',exclusive:'Exclusividad',lodging:'Alojamiento del espacio',rain:'Plan de lluvia',specialty:'Especialidad o formato',conditions:'Condiciones',notes:'Notas'},
   task: {name:'Tarea',phase:'Fase',category:'Categoría',date:'Fecha límite',done:'Completada',notes:'Notas'},
-  event: {name:'Evento',date:'Fecha',time:'Hora',place:'Lugar',notes:'Notas'},
+  event: {name:'Evento',eventType:'Tipo',date:'Fecha',time:'Hora',place:'Lugar',notes:'Notas'},
   guest: {name:'Invitado',contact:'Contacto',rsvp:'RSVP',notes:'Notas'},
   payment: {name:'Concepto',supplier:'Proveedor',amount:'Importe (€)',date:'Fecha',notes:'Notas'},
   scenario: {name:'Nombre',headcount:'Invitados estimados',choices:'Alternativas'},
@@ -73,5 +73,9 @@ export function budget(suppliers, payments, wedding, scenario) {
   const pending = active.reduce((total,s) => total + remainder(s), 0);
   const estimated = committed + sum(estimates);
   const projected = paid + pending + estimates.reduce((total,s) => total + remainder(s), 0);
-  return {estimated,committed,paid,pending,margin:wedding.limit == null ? null : Math.round(wedding.limit * 100) - projected, missing:[...active,...estimates].filter(s => quote(s,guests) == null).length};
+  const normalize=key=>key.trim().normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
+  const represented=new Set([...active,...estimates].flatMap(s=>[serviceKey(s),...includedServices(s)]).map(normalize));
+  const unquoted=[...new Set((wedding.requiredServices??'').split('\n').map(normalize).filter(Boolean))].filter(key=>!represented.has(key)).length;
+  return {estimated,committed,paid,pending,margin:wedding.limit == null ? null : Math.round(wedding.limit * 100) - projected,
+    missing:unquoted+[...active,...estimates].filter(s => quote(s,guests) == null).length};
 }

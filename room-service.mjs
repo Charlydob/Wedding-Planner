@@ -50,5 +50,7 @@ export function saveRoom(input,guests,check){
     return {guest:guest.id,table:table.id,seat};
   });
   for(const table of tables) check(tableSummary(table,assignments,guests).used<=table.capacity,'La mesa '+table.name+' supera su capacidad.');
-  return {name:input.name.trim(),items,reference:image,assignments,individual:true};
+  const dimensions=input.dimensions??{width:20,length:13};
+  check([dimensions.width,dimensions.length].every(value=>Number.isFinite(value)&&value>=3&&value<=60),'Las dimensiones deben estar entre 3 y 60 metros.');
+  return {name:input.name.trim(),items,reference:image,assignments,individual:true,dimensions:{width:dimensions.width,length:dimensions.length}};
 }

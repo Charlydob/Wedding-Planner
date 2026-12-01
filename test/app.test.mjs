@@ -42,7 +42,8 @@ test('el progreso no cambia al añadir otra alternativa de la misma categoría',
   const tasks=[{done:true},{done:false}];
   const suppliers=[{category:'Pazo',state:'Reservado'},{category:'Catering',state:'Contactado'}];
   const before=planningSummary(tasks,suppliers);
-  assert.equal(before.percent,50);
+  assert.equal(before.percent,25);
+  assert.equal(planningSummary([], [{category:'Catering',state:'Contratado'}], 'Catering\nPazo\nMúsica\nFlorista\nOtros').percent,20);
   assert.deepEqual(before.pending,['Pazo','Catering']);
   assert.deepEqual(planningSummary(tasks,[...suppliers,{category:'Pazo',state:'Preseleccionado'}]),before);
 });
@@ -141,6 +142,11 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   const uploaded=await fetch(address+scoped+'/invitation-media',{method:'POST',headers:{origin,cookie:owner.cookie,'Content-Type':'image/png'},body:png});
   assert.equal(uploaded.status,200);
   const media=(await uploaded.json()).id;
+  const privatePhoto=await fetch(address+scoped+'/private-media',{method:'POST',headers:{origin,cookie:owner.cookie,'Content-Type':'image/png'},body:png});
+  assert.equal(privatePhoto.status,200);
+  const portrait=(await privatePhoto.json()).id;
+  assert.equal((await request(scoped+'/guest-invitations/'+guest,'POST',{photoId:portrait},owner.cookie)).status,400);
+  assert.equal((await request(scoped+'/room-photo/'+guest,'PUT',{photoId:portrait},owner.cookie)).status,200);
   assert.equal((await request(scoped+'/invitation-media/'+media,'GET',null,stranger)).status,404);
   const inviteResponse=await request(scoped+'/guest-invitations/'+guest,'POST',{photoId:media,fields:['menu','allergies'],required:['menu'],max:1,editable:false,requireNames:true},owner.cookie);
   assert.equal(inviteResponse.status,200);
@@ -210,7 +216,7 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   execFileSync(process.execPath,['backup.mjs',snapshot],{env:{...process.env,DB_PATH:dbPath}});
   const restored=new DatabaseSync(snapshot,{readOnly:true});
   try {
-    assert.equal(restored.prepare('PRAGMA user_version').get().user_version,5);
+    assert.equal(restored.prepare('PRAGMA user_version').get().user_version,6);
     assert.equal(restored.prepare('SELECT count(*) AS n FROM weddings').get().n,2);
     assert.equal(restored.prepare("SELECT count(*) AS n FROM records WHERE kind='file'").get().n,1);
   } finally {restored.close();}

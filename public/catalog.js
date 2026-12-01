@@ -26,7 +26,7 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       ' <button type="button" data-report="'+esc(currentProvider.id)+'" data-report-kind="provider">Denunciar ficha</button>'+
       '<h3>Precios y aportaciones</h3><p class="sub">Consulta las ofertas con el proveedor. Los presupuestos privados y contratos de esta boda permanecen aparte.</p>'+
       (stats?.median!=null?'<p>'+stats.count+' cuentas distintas · Mediana '+money.format(stats.median)+' por persona · Estimación de aportaciones sin verificación documental.</p>':'')+
-      (posts.length?'<div class="grid">'+posts.map(post=>'<article class="card"><h3>'+esc(labels[post.type])+'</h3><p>'+esc(post.confidence)+'</p>'+
+      (posts.length?'<div class="grid">'+posts.map(post=>'<article class="card"><h3>'+esc(labels[post.type])+'</h3><p>'+esc(post.confidence)+(post.type==='layout'?' · '+esc(({official:'Plano oficial',approximate:'Aproximado · aportaciones coincidentes',community:'Plano comunitario'})[post.provenance]??'Plano compartido'):'')+'</p>'+
         (typeof post.total==='number'?'<p><strong>'+money.format(post.total)+'</strong> '+(post.unit==='person'?'por persona':'total')+
           (post.attendees?' · '+post.attendees+' asistentes':'')+(post.perPerson!=null&&post.unit!=='person'?' · '+money.format(post.perPerson)+' por persona':'')+' · '+esc(post.date)+'</p>':'')+
         '<p class="preserve-lines">'+esc(post.text)+'</p>'+
@@ -173,7 +173,7 @@ export async function publicCatalog(root,api,esc){
       target.innerHTML='<section class="panel"><h2>'+esc(provider.name)+'</h2><p>'+esc(provider.location)+' · '+esc(provider.confidence)+'</p>'+
         (provider.source?'<p><a href="'+esc(provider.source)+'" rel="noopener noreferrer" target="_blank">Fuente pública</a></p>':'')+
         (stats.median!=null?'<p>Mediana '+money.format(stats.median)+' por persona · '+stats.count+' cuentas · Sin verificación documental.</p>':'')+
-        (posts.length?posts.map(post=>'<article class="card"><h3>'+esc(labels[post.type])+'</h3><p>'+esc(post.confidence)+'</p>'+
+        (posts.length?posts.map(post=>'<article class="card"><h3>'+esc(labels[post.type])+'</h3><p>'+esc(post.confidence)+(post.type==='layout'?' · '+esc(({official:'Plano oficial',approximate:'Aproximado · aportaciones coincidentes',community:'Plano comunitario'})[post.provenance]??'Plano compartido'):'')+'</p>'+
           (post.total!=null?'<p>'+money.format(post.total)+(post.unit==='person'?' por persona':' total')+' · '+esc(post.date)+'</p>':'')+
           '<p class="preserve-lines">'+esc(post.text)+'</p>'+
           (post.source?'<a href="'+esc(post.source)+'" rel="noopener noreferrer" target="_blank">Consultar fuente</a>':'')+'</article>').join(''):'<p>Sin aportaciones publicadas.</p>')+'</section>';

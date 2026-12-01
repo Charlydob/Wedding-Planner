@@ -368,3 +368,49 @@ dialog { border-color:var(--fine-line); box-shadow:0 12px 60px #50302449; }
   .room-tabs button { flex:0 0 auto; white-space:nowrap; font-size:.82rem; min-height:42px; }
   .floor-page main>.sample-mark { font-size:.8rem; padding-block:5px; margin-bottom:9px; }
 }
+.floor-page main>.subnav {display:flex}
+.cover { position:relative }
+.cover-edit { position:absolute; right:12px; top:12px; min-width:44px; padding:6px; font-size:1.15rem }
+.dashboard-overview .section-heading { display:flex; flex-wrap:nowrap; align-items:center }
+.section-heading .compact-link { margin:0; padding:2px 7px; min-height:36px; min-width:36px; background:transparent; border-color:transparent; font-size:1rem }
+.budget-lines {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 9px;font-size:.82rem}
+.budget-lines dd,.guest-totals dd {margin:0;font-weight:700}
+.guest-totals,.timeline-controls {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;font-size:.85rem}
+.timeline-controls {grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
+.editorial-list li>div:first-child>button {border:0;background:none;padding:0;text-align:left;font-weight:650;min-height:28px}
+.editorial-list li>select {width:min(100%,170px);font-size:.78rem}
+.checklist-grid {display:grid;gap:10px;align-items:start}
+.check-phase {border:1px solid var(--fine-line);background:var(--paper);padding:8px 10px;border-radius:8px}
+.check-phase>summary {display:flex;justify-content:space-between;align-items:center;gap:8px}
+.task-line {display:grid;grid-template-columns:32px minmax(0,1fr) auto;align-items:center;gap:6px;padding:4px 0;border-top:1px solid var(--fine-line)}
+.task-line>div small {display:block;font-size:.76rem}
+.task-line>input {margin:2px;accent-color:var(--button)}
+.row-menu {position:relative;flex:none}
+.row-menu summary {list-style:none;padding:0 8px;min-height:42px;display:grid;place-items:center;font-size:1.38rem}
+.row-menu>div {position:absolute;right:0;top:100%;z-index:3;background:var(--paper);box-shadow:var(--shadow);border:1px solid var(--fine-line);padding:5px;border-radius:8px}
+.row-menu button {width:100%;white-space:nowrap}
+.recent-activity>summary {font:1.35rem var(--serif);padding-block:4px}
+.floor-page main>.subnav {display:flex}
+dialog[data-kind=task],dialog[data-kind=event] {max-width:530px;border:1px solid var(--line);border-top:4px solid var(--rose)}
+dialog[data-kind=task] h2,dialog[data-kind=event] h2 {text-align:center;margin-bottom:16px}
+dialog[data-kind=task] form>.actions,dialog[data-kind=event] form>.actions {justify-content:center;margin-top:14px}
+.compact-modal {display:grid;gap:9px}
+.modal-row {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;align-items:end}
+select,input[type=date],input[type=time] {accent-color:var(--button);color-scheme:light}
+@media(min-width:750px){.checklist-grid {grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}}
+#room-editor[data-room-mode=organize] :is(.room-library,.room-object-options) {display:none}
+#room-editor[data-room-mode=design] .room-rail {display:none}
+#room-editor[data-room-mode=design] .room-workbench {grid-template-columns:minmax(0,1fr)}
+.room-tabs button:first-child {background:transparent;color:var(--ink)}
+.room-tabs button[aria-pressed=true] {background:var(--button);color:var(--paper)}
+.room-viewport {max-height:min(72dvh,620px);overscroll-behavior:contain}
+.room-zoom {display:none}
+.room-access {margin:8px 0}
+.room-access .actions {padding:6px}
+.seat-menu {width:min(145px,100%)}
+.seat-menu select {min-height:36px;font-size:.8rem}
+.sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:659px){#room-editor[data-room-mode=organize] .assignment-panel.has-table {position:fixed;z-index:3;bottom:calc(67px + env(safe-area-inset-bottom));inset-inline:8px;max-height:43dvh;overflow:auto;box-shadow:0 -6px 28px #45281740}.room-table-heading button{float:right}}
+.object-library [draggable=true]{touch-action:none}
+.seat-photo{font-size:.7rem;font-weight:500}
+.seat-photo input{font-size:.72rem;min-height:34px}

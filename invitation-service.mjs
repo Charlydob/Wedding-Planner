@@ -62,7 +62,7 @@ export function responseFor(input,settings,guest,config,check) {
     check(typeof menu==='string'&&(!menu||settings.fields.includes('menu')&&(menus.includes(menu)||guest.party?.[index]?.menu===menu)),'Menú de acompañante inválido.');
     check(typeof allergies==='string'&&allergies.length<=600&&(!allergies||settings.fields.includes('allergies')),'Alergias de acompañante inválidas.');
     if(settings.required.includes('menu')) check(menu,'Elige el menú de cada acompañante.');
-    return {name:name.trim(),menu,allergies:allergies.trim()};
+    return {name:name.trim(),menu,allergies:allergies.trim(),...(guest.party?.[index]?.photoId?{photoId:guest.party[index].photoId}:{})};
   }):[];
   return {...guestPatch({...accepting&&values,rsvp:input.state,companions:party.length},guest,config,check),
     party,reviewPending:true};

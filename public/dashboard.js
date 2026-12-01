@@ -1,17 +1,17 @@
-import {serviceKey, supplierState, committedStates} from './model.js';
+import {serviceKey, supplierState} from './model.js';
 
-export function planningSummary(tasks, suppliers) {
-  const decisions = [...new Set(suppliers.filter(supplier=>supplierState(supplier)!=='Descartado').map(serviceKey))];
-  const decided = decisions.filter(category => suppliers.some(supplier =>
-    serviceKey(supplier) === category && committedStates.includes(supplierState(supplier))
-  ));
+export function planningSummary(tasks, suppliers, required) {
+  const defaults=suppliers.filter(supplier=>supplierState(supplier)!=='Descartado').map(serviceKey);
+  const name=key=>key.trim().normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
+  const labels=typeof required==='string'&&required.trim()?required.split('\n').map(key=>key.trim()).filter(Boolean):defaults;
+  const decisions=[...new Map(labels.map(key=>[name(key),defaults.find(existing=>name(existing)===name(key))??key])).values()];
   const contracted = decisions.filter(category => suppliers.some(supplier =>
-    serviceKey(supplier) === category && ['Contratado','Pagado'].includes(supplierState(supplier))
+    name(serviceKey(supplier)) === name(category) && ['Contratado','Pagado'].includes(supplierState(supplier))
   ));
   const complete = tasks.filter(task => task.done).length;
   const steps = tasks.length + decisions.length;
-  return {complete, decisions, decided, pending:decisions.filter(category => !contracted.includes(category)),
-    steps, percent:steps ? Math.round((complete + decided.length) * 100 / steps) : null};
+  return {complete, decisions, contracted, decided:contracted, pending:decisions.filter(category => !contracted.includes(category)),
+    steps, percent:steps ? Math.round((complete + contracted.length) * 100 / steps) : null};
 }
 
 export function calendarDay(now = new Date()) {

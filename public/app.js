@@ -15,6 +15,8 @@ const dateFormat = new Intl.DateTimeFormat('es-ES',{dateStyle:'medium',timeZone:
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const euro = cents => cents == null ? '—' : dollars.format(cents/100);
 const date = value => value ? dateFormat.format(new Date(value+'T00:00:00Z')) : 'Sin fecha';
+const lanKey=new URLSearchParams(location.hash.slice(1)).get('lan');
+if(lanKey) history.replaceState(null,'','/');
 const invitation = new URLSearchParams(location.hash.slice(1)).get('invitation');
 if (invitation) history.replaceState(null,'','/');
 let inviteToken = invitation;
@@ -109,75 +111,69 @@ const supplierGroups = () => [...new Set(list('supplier').map(serviceKey))].sort
 function progress(label,done,total) {
   return '<div class="progress-row"><span>'+esc(label)+'</span><span>'+done+'/'+total+'</span><progress aria-label="'+esc(label)+'" value="'+done+'" max="'+Math.max(1,total)+'"></progress></div>';
 }
-function timeline() {
-  const rows = [
-    ...list('event').map(e=>[e.date,e.time,e.name,[e.place,e.notes].filter(Boolean).join(' · ')]),
-    ...list('task').filter(t=>t.date && !t.done).map(t=>[t.date,'',t.name,t.phase]),
-    ...list('supplier').filter(s=>s.deadline && supplierState(s)!=='Descartado').map(s=>[s.deadline,'',s.name,'Fecha límite · '+s.category]),
-    ...(current.wedding.date ? [[current.wedding.date,'','Boda',current.wedding.place]] : [])
-  ].sort((a,b)=>(a[0]+(a[1]??'')).localeCompare(b[0]+(b[1]??'')));
-  return rows.length ? '<ol class="timeline">'+rows.map(([day,time,title,desc])=>'<li><time datetime="'+esc(day)+'">'+date(day)+(time?' · '+esc(time):'')+'</time>'+esc(title)+(desc?' <small>· '+esc(desc)+'</small>':'')+'</li>').join('')+'</ol>' : empty('Todavía no hay fechas en la cronología.');
+function rowMenu(item){
+  return writable()?'<details class="row-menu"><summary aria-label="Acciones de '+esc(item.name)+'">⋯</summary><div>'+btn('Editar','edit',item.id,item.kind)+(item.kind==='wedding'?'':btn('Eliminar','delete',item.id,item.kind))+'</div></details>':'';
+}
+function timelineRows(){
+  return [...list('event').map(item=>({...item,type:item.eventType??'Cita'})),...list('task').map(item=>({...item,type:'Tarea'})),
+    ...list('supplier').filter(item=>item.deadline&&supplierState(item)!=='Descartado').map(item=>({...item,date:item.deadline,place:item.location,type:'Proveedor'})),
+    ...(current.wedding.date?[{...current.wedding,kind:'wedding',type:'Boda'}]:[])];
+}
+function rowLink(item){
+  return writable()?btn(item.name,'edit',item.id,item.kind):'<strong>'+esc(item.name)+'</strong>';
+}
+function compactLink(label,destination){
+  return btn('↗','tab',destination).replace('type="button"','type="button" class="compact-link" aria-label="'+esc(label)+'"');
 }
 function dashboard() {
-  const {wedding,activity} = current;
-  const tasks = list('task');
-  const suppliers = list('supplier');
-  const guests = list('guest');
-  const confirmed = weddingAttendance(guests);
-  const data = totals(selectedScenario());
-  const today = calendarDay();
-  const days = daysUntil(wedding.date,today);
-  const summary = planningSummary(tasks,suppliers);
-  const candidate = category => suppliers.filter(s=>serviceKey(s)===category && supplierState(s)!=='Descartado')
-    .sort((first,second)=>states.indexOf(supplierState(second))-states.indexOf(supplierState(first)))[0];
-  const upcoming = [
-    ...tasks.filter(t=>!t.done).map(t=>({...t,type:'Tarea'})),
-    ...list('event').filter(e=>e.date>=today).map(e=>({...e,type:'Cita'}))
-  ].sort((a,b)=>(a.date??'9999').localeCompare(b.date??'9999') || (a.time??'').localeCompare(b.time??'')).slice(0,5);
-  const actionList = (items,emptyMessage) => items.length ? '<ul class="editorial-list">'+items.join('')+'</ul>' : empty(emptyMessage);
-  const story = (title,content,action) => '<section class="card story"><div class="section-heading"><h2>'+title+'</h2>'+action+'</div>'+content+'</section>';
-  const remaining = days === null ? 'Fecha por decidir' : days === 0 ? 'Hoy es el gran día' : days < 0 ? 'La boda ya se celebró' : days+' '+(days===1?'día':'días para la boda');
-  return '<section class="hero cover"><div class="cover-copy"><p class="kicker">'+esc([wedding.place,wedding.date?date(wedding.date):null].filter(Boolean).join(' · ')||'Mi boda')+'</p>'+
-    '<h1>'+esc(wedding.name)+'</h1><p class="countdown">'+esc(remaining)+'</p>'+
-    (writable()?btn('Editar boda','edit','','wedding'):'')+'</div>'+
-    '<img class="cover-photo" src="/editorial.webp" alt="" width="960" height="640" fetchpriority="high"></section>'+
+  const {wedding,activity}=current;
+  const guests=list('guest'), confirmed=weddingAttendance(guests);
+  const partySize=guest=>1+Math.min(30,guest.companions??guest.party?.length??0);
+  const totalPeople=guests.reduce((sum,guest)=>sum+partySize(guest),0);
+  const pending=guests.filter(guest=>!guest.rsvp||guest.rsvp==='Pendiente').reduce((sum,guest)=>sum+partySize(guest),0);
+  const data=totals(selectedScenario()), limit=wedding.limit==null?null:Math.round(wedding.limit*100);
+  const today=calendarDay(),days=daysUntil(wedding.date,today),summary=planningSummary(list('task'),list('supplier'),wedding.requiredServices);
+  const daysLabel=days==null?'Fecha por decidir':days<0?'Boda celebrada':days===0?'Hoy es el gran día':days+' '+(days===1?'día':'días para la boda');
+  const panel=(title,html,destination)=>'<section class="card story"><div class="section-heading"><h2>'+title+'</h2>'+compactLink('Abrir '+title,destination)+'</div>'+html+'</section>';
+  const rows=timelineRows().filter(row=>row.kind!=='wedding'&&!(row.done||row.kind==='event'&&row.date<today)).sort((a,b)=>(a.date??'9999').localeCompare(b.date??'9999')).slice(0,6);
+  const providers=list('supplier').filter(s=>supplierState(s)!=='Descartado');
+  const photo=wedding.coverId?base()+'/invitation-media/'+esc(wedding.coverId):'/editorial.webp';
+  return '<section class="hero cover"><div class="cover-copy"><p class="kicker">'+esc([wedding.place,wedding.date?date(wedding.date):null].filter(Boolean).join(' · ')||'Mi boda')+'</p><h1>'+esc(wedding.name)+'</h1><p class="countdown">'+daysLabel+'</p></div>'+
+    '<img class="cover-photo" src="'+photo+'" alt="" width="960" height="640" fetchpriority="high">'+(writable()?btn('✎','edit','','wedding').replace('type="button"','type="button" class="cover-edit" aria-label="Editar boda"'):'')+'</section>'+
     '<div class="dashboard-overview">'+
-    story('Planificación','<div class="stat">'+(summary.percent===null?'—':summary.percent+' %')+'</div>'+
-      (summary.steps?progress('Pasos completados',summary.complete+summary.decided.length,summary.steps):empty('Añade tareas o proveedores para empezar.'))+
-      '<p class="sub">'+summary.complete+' de '+tasks.length+' tareas · '+summary.decided.length+' de '+summary.decisions.length+' decisiones</p>',
-      btn('Ver tareas','tab','Checklist'))+
-    story('Presupuesto','<div class="stat">'+euro(data.estimated)+'</div><p class="sub">Estimado'+(selectedScenario()?' · '+esc(selectedScenario().name):'')+
-      (data.missing?' · '+data.missing+' sin precio':'')+'</p><p>Margen <strong>'+euro(data.margin)+'</strong></p>',btn('Ver presupuesto','tab','Presupuesto'))+
-    story('Invitados','<div class="stat">'+confirmed+'</div><p class="sub">Personas confirmadas · '+guests.length+' invitaciones</p>'+
-      '<p>'+guests.filter(g=>g.rsvp==='Pendiente').length+' por responder</p>',btn('Ver invitados','tab','Invitados'))+
+    panel('Planificación','<div class="stat">'+(summary.percent==null?'—':summary.percent+' %')+'</div>'+progress('Tareas',summary.complete,list('task').length)+progress('Servicios contratados',summary.contracted.length,summary.decisions.length),'Checklist')+
+    panel('Presupuesto','<div class="stat">'+euro(limit)+'</div><p class="sub">Presupuesto máximo</p><p>Estimado <strong>'+euro(data.estimated)+'</strong></p>'+
+    (limit>0?'<progress aria-label="Utilización del presupuesto" max="'+limit+'" value="'+Math.min(limit,Math.max(data.estimated,limit-data.margin))+'"></progress>':'')+
+    '<dl class="budget-lines"><dt>Pagado</dt><dd>'+euro(data.paid)+'</dd><dt>Comprometido pendiente</dt><dd>'+euro(data.pending)+'</dd><dt>Margen</dt><dd>'+euro(data.margin)+'</dd></dl>'+
+    (data.missing?'<p class="sub">Estimación parcial · '+data.missing+' sin precio</p>':''),'Presupuesto')+
+    panel('Invitados','<div class="stat">'+totalPeople+'</div><p class="sub">Personas invitadas · '+guests.length+' invitaciones</p>'+
+      '<dl class="guest-totals"><div><dt>Confirmados</dt><dd>'+confirmed+'</dd></div><div><dt>Pendientes</dt><dd>'+pending+'</dd></div></dl><small>'+(totalPeople-confirmed-pending)+' no asisten</small>','Invitados')+
     '</div><div class="dashboard-detail">'+
-    story('Próximos pasos',actionList(upcoming.map(item=>'<li><div><strong>'+esc(item.name)+'</strong><small>'+esc(item.type)+(item.date && item.date<today?' · Vencida':'')+'</small></div><span>'+date(item.date)+(item.time?' · '+esc(item.time):'')+'</span></li>'),'Todavía no tienes tareas pendientes ni citas próximas.'),btn('Abrir agenda','tab','Agenda'))+
-    story('Por contratar',actionList(summary.pending.map(cat=>{
-      const provider = candidate(cat);
-      return '<li><div><strong>'+esc(provider.name)+'</strong><small>'+esc(cat)+'</small></div><span>'+esc(supplierState(provider))+'</span></li>';
-    }),'No hay categorías investigadas pendientes de contratar.'),btn('Mis opciones','tab','Proveedores'))+
-    story('Actividad reciente',actionList((activity??[]).slice(0,6).map(item=>{
-      const verb = {add:'Añadido',edit:'Actualizado',remove:'Eliminado'}[item.operation];
-      return '<li><div><strong>'+esc(item.name)+'</strong><small>'+esc(item.response?'RSVP · '+item.response:verb+' · '+labels[item.kind])+'</small></div><span>'+
-        shortDateTime.format(new Date(item.created.replace(' ','T')+'Z'))+'</span></li>';
-    }),'Los cambios y las respuestas nuevos aparecerán aquí.'),'')+
-    '<section class="card story phase-card"><img src="/botanical.webp" alt="" width="192" height="128" loading="lazy"><h2>Avance por fase</h2>'+
-    phases.map(phase=>{const items=tasks.filter(t=>t.phase===phase);return progress(phase,items.filter(t=>t.done).length,items.length);}).join('')+
-    '<details><summary>Avance por categoría</summary>'+categories.map(cat=>{
-      const items=tasks.filter(t=>t.category===cat);
-      return progress(cat,items.filter(t=>t.done).length,items.length)+'<small>'+esc(candidate(cat)?.state??'Sin proveedor activo')+'</small>';
-    }).join('')+'</details></section></div>';
+    panel('Próximos pasos',rows.length?'<ul class="editorial-list">'+rows.map(item=>'<li><div>'+rowLink(item)+'<small>'+item.type+'</small></div><span>'+date(item.date)+'</span></li>').join('')+'</ul>':empty('Sin próximos pasos.'),'Agenda')+
+    panel('Por contratar','<ul class="editorial-list">'+summary.pending.map(key=>{
+      const provider=providers.filter(item=>serviceKey(item)===key).sort((a,b)=>states.indexOf(supplierState(b))-states.indexOf(supplierState(a)))[0];
+      return '<li><div><strong>'+esc(provider?.name??key)+'</strong><small>'+esc(key)+'</small></div>'+
+        (provider&&writable()?'<select aria-label="Estado de '+esc(provider.name)+'" data-supplier-stage="'+esc(provider.id)+'">'+options(pairs(states),supplierState(provider))+'</select>':'')+'</li>';
+    }).join('')+'</ul>','Proveedores')+
+    '<details class="card story recent-activity"><summary>Actividad reciente</summary><ul class="editorial-list">'+(activity??[]).slice(0,6).map(item=>'<li><div><strong>'+esc(item.name)+'</strong><small>'+esc(item.response??item.operation)+'</small></div><span>'+shortDateTime.format(new Date(item.created.replace(' ','T')+'Z'))+'</span></li>').join('')+'</ul></details>'+
+    '<section class="card story"><h2>Avance por categoría</h2>'+[...new Set([...summary.decisions.map(key=>key.split(' / ')[0]),...list('task').map(task=>task.category)])].sort((a,b)=>a.localeCompare(b,'es')).map(cat=>{
+      const matches=key=>key===cat||key.startsWith(cat+' / ');
+      const tasks=list('task').filter(task=>task.category===cat);
+      return '<details><summary>'+esc(cat)+'</summary>'+progress('Contratación',summary.contracted.filter(matches).length,summary.decisions.filter(matches).length)+progress('Tareas',tasks.filter(task=>task.done).length,tasks.length)+'</details>';
+    }).join('')+'</section></div>';
 }
+
 const itemActions = (item,extra='') => '<div class="actions">'+extra+(writable()?(item.kind !== 'file'?btn('Editar','edit',item.id,item.kind):'')+btn('Eliminar','delete',item.id,item.kind):'')+'</div>';
 const add = (kind,label='Añadir '+labels[kind].toLowerCase(),id='') => writable()?btn(label,'new',id,kind,true):'';
+const collapsedPhases=new Set();
 function checklist() {
-  return '<div class="toolbar"><h1>Checklist</h1>'+add('task')+'</div><div class="grid">'+phases.map(phase=>{
+  return '<div class="toolbar"><h1>Tareas</h1>'+add('task')+'</div><div class="checklist-grid">'+phases.map(phase=>{
     const items=list('task').filter(t=>t.phase===phase).sort((a,b)=>Number(a.done)-Number(b.done)||(a.date??'9999').localeCompare(b.date??'9999'));
-    return '<section class="card"><h2>'+phase+'</h2>'+progress(phase,items.filter(t=>t.done).length,items.length)+
-      (items.length ? items.map(t=>'<article class="panel"><h3>'+esc(t.name)+'</h3><p class="sub">'+esc(t.category)+' · '+date(t.date)+' · '+(t.done?'Completada':'Pendiente')+'</p><p>'+esc(t.notes)+'</p>'+
-        itemActions(t,writable()?btn(t.done?'Reabrir':'Completar','toggle',t.id,'task'):'')+'</article>').join('') : empty('Sin tareas en esta fase.'))+'</section>';
+    return '<details class="check-phase" data-phase="'+esc(phase)+'"'+(collapsedPhases.has(phase)?'':' open')+'><summary>'+esc(phase)+' <small>'+items.filter(t=>t.done).length+'/'+items.length+'</small></summary>'+
+      (items.length?items.map(t=>'<div class="task-line"><input type="checkbox" aria-label="Completar '+esc(t.name)+'" data-task-check="'+esc(t.id)+'"'+(t.done?' checked':'')+(writable()?'':' disabled')+'><div><strong>'+esc(t.name)+'</strong><small>'+esc(t.category)+(t.date?' · '+date(t.date):'')+'</small></div>'+rowMenu(t)+'</div>').join(''):empty('Sin tareas.'))+'</details>';
   }).join('')+'</div>';
 }
+
 function suppliers() {
   const items = list('supplier').filter(s=>!category || s.category===category);
   const guests = selectedScenario()?.headcount ?? budgetWedding().headcount ?? null;
@@ -235,11 +231,15 @@ function guests() {
       '<details><summary>Configurar columnas</summary><div class="column-editor"></div><button type="button" data-add-column>Añadir columna</button> <button type="button" data-save-columns>Guardar columnas</button></details></div>':'')+
       '<button type="button" data-export>Exportar CSV</button><div class="guest-rows table" tabindex="0" aria-label="Tabla de invitados"></div></section>';
 }
-function agenda() {
-  const items=list('event').sort((a,b)=>a.date.localeCompare(b.date));
-  return '<div class="toolbar"><h1>Agenda</h1>'+add('event')+'</div><section class="panel"><h2>Cronología</h2>'+timeline()+
-    '</section><section class="panel"><h2>Eventos</h2>'+(items.length ? table(['Fecha','Hora','Evento','Lugar','Notas','Acciones'],items.map(e=>[date(e.date),esc(e.time),esc(e.name),esc(e.place),esc(e.notes),itemActions(e)])) : empty('Todavía no hay citas ni eventos.'))+'</section>';
+let timelineFilter='',timelineOrder='date',timelineGroup='no';
+function agenda(){
+  const rows=timelineRows().filter(row=>!timelineFilter||row.type===timelineFilter).sort((a,b)=>timelineOrder==='name'?a.name.localeCompare(b.name,'es'):(a.date??'9999').localeCompare(b.date??'9999')||(a.time??'').localeCompare(b.time??''));
+  const groups=timelineGroup==='yes'?Map.groupBy(rows,row=>row.place||'Sin ubicación'):new Map([['',rows]]);
+  return '<div class="toolbar"><h1>Cronología</h1>'+add('event')+'</div><div class="timeline-controls">'+select('timelineFilter','Tipo',[['','Todos'],...pairs(['Tarea','Evento','Cita','Visita','Proveedor','Boda'])],timelineFilter)+
+    select('timelineOrder','Orden',[['date','Fecha'],['name','Nombre']],timelineOrder)+select('timelineGroup','Agrupar por lugar',[['no','No'],['yes','Sí']],timelineGroup)+'</div>'+
+    (rows.length?[...groups].map(([label,items])=>'<section class="panel">'+(label?'<h2>'+esc(label)+'</h2>':'')+'<ul class="editorial-list">'+items.map(item=>'<li><div>'+rowLink(item)+'<small>'+esc([item.type,item.time,item.place].filter(Boolean).join(' · '))+'</small></div><time>'+date(item.date)+'</time>'+rowMenu(item)+'</li>').join('')+'</ul></section>').join(''):empty('Sin actividades para mostrar.'));
 }
+
 function accessPage() {
   return '<div class="toolbar"><h1>Accesos</h1>'+btn('Invitar a la pareja o a un colaborador','invite','','',true)+'</div><section class="panel"><h2>Personas con acceso</h2>'+
     table(['Correo','Permiso','Acciones'],(access?.members ?? []).map(m=>[esc(m.email),role[m.role],m.role==='owner'?'':btn('Retirar acceso','revoke',m.id)]))+
@@ -292,7 +292,7 @@ function desktopNav(parent){
 }
 function sidebarProgress(){
   if(!current) return '';
-  const result=planningSummary(list('task'),list('supplier'));
+  const result=planningSummary(list('task'),list('supplier'),current.wedding.requiredServices);
   const days=daysUntil(current.wedding.date,calendarDay());
   return '<section class="sidebar-progress"><h2>Progreso general</h2>'+
     (result.percent==null?'<p>Sin tareas ni decisiones</p>':'<strong>'+result.percent+' %</strong><progress max="100" value="'+result.percent+'" aria-label="Progreso general"></progress>')+
@@ -320,6 +320,8 @@ function render() {
     '<main id="main" tabindex="-1">'+invite+(current?.wedding.demo?'<p class="demo sample-mark">Boda de ejemplo · todos los datos son ficticios</p>':'')+
     renderSubnav(parent)+(current || tab==='Ajustes' ? pages[tab]() :
       '<section class="hero"><div class="cover-copy"><h1>Empieza tu cuaderno</h1><p>Organiza la boda desde un espacio que puedes compartir con tu pareja.</p><div class="actions">'+btn('Crear boda','new','','wedding',true)+btn('Explorar datos de ejemplo','demo')+'</div></div></section>')+'</main></div>';
+  const activityPanel=root.querySelector('.recent-activity');
+  if(activityPanel) activityPanel.open=matchMedia('(min-width:950px)').matches;
   if(current&&tab==='Invitados') guestGrid({current,esc,api,base:base(),flash,writable:writable()});
   if(current&&tab==='Explorar') bindCatalog({current,api,base:base(),flash,esc,writable:writable(),load,prefill:catalogDraft,canModerate:session.canModerate}).catch(error=>flash(error.message));
   if(current&&tab==='Mesas') bindRoom({current,api,base:base(),flash,esc,writable:writable()}).catch(error=>flash(error.message));
@@ -328,7 +330,7 @@ function render() {
 const numeric = ['limit','headcount','fixed','per','minimum','extras','vat','deposit','contract','capacity','amount'];
 function formField(kind,key,label,value) {
   const item = '<label>'+esc(label);
-  const defaults = {category:supplierCategories(),state:states,phase:phases,rsvp,external:['Desconocido','Sí','No'],
+  const defaults = {eventType:['Evento','Cita','Visita'],category:supplierCategories(),state:states,phase:phases,rsvp,external:['Desconocido','Sí','No'],
     contactStage:['','Pendiente','Contactado','Respuesta'],negotiationStage:['','Pendiente','Comparando','Oferta recibida'],
     bookingStage:['','Sin decisión','Reservado','Contratado','Descartado'],paymentStage:['','Pendiente','Anticipo','Pagado']};
   if (key==='category'&&kind==='supplier') return item+'<input name="category" list="supplier-categories" required value="'+esc(value)+'"><datalist id="supplier-categories">'+options(pairs(supplierCategories()))+'</datalist></label>';
@@ -340,7 +342,7 @@ function formField(kind,key,label,value) {
       key==='supplier' ? [['','Selecciona proveedor'],...list('supplier').map(s=>[s.id,s.name])] : pairs(defaults[key]);
     return item+'<select name="'+esc(key)+'"'+(key==='supplier'?' required':'')+'>'+options(entries,value)+'</select></label>';
   }
-  if (['notes','conditions','includes'].includes(key)) return item+'<textarea name="'+key+'" maxlength="4000">'+esc(value)+'</textarea></label>';
+  if (['notes','conditions','includes','requiredServices'].includes(key)) return item+'<textarea name="'+key+'" maxlength="4000">'+esc(value)+'</textarea></label>';
   const type = key==='content'?'file':numeric.includes(key)?'number':['date','deadline'].includes(key)?'date':key==='time'?'time':'text';
   const required = key==='name'||key==='amount'||key==='content'||key==='date'&&['event','payment'].includes(kind);
   return item+'<input name="'+key+'" type="'+type+'" value="'+esc(value)+'"'+(required?' required':'')+
@@ -349,12 +351,29 @@ function formField(kind,key,label,value) {
 function open(title,html,mode,kind='',id='') {
   dialog.innerHTML = '<h2 id="editor-title">'+esc(title)+'</h2><form id="edit-form" data-mode="'+mode+'" data-kind="'+kind+'" data-id="'+esc(id)+'">'+html+
     '<p class="error" role="alert"></p><div class="actions"><button class="primary">'+(mode==='delete'||mode==='revoke'?'Confirmar':mode==='invite'?'Generar enlace':'Guardar')+'</button>'+btn('Cancelar','close')+'</div></form>';
+  dialog.dataset.kind=kind;
   dialog.showModal();
 }
 function edit(kind,id,seed='') {
   const item = kind==='wedding' && id ? current.wedding : list(kind).find(r=>r.id===id) ?? {supplier:seed,category:category||'Pazo',state:'Pendiente',rsvp:'Pendiente'};
-  open((id?'Editar ':'Añadir ')+labels[kind].toLowerCase(),
-    '<div class="form-grid">'+Object.entries(fields[kind]).filter(([key])=>kind!=='file'||key!=='name').map(([key,label])=>formField(kind,key,label,item[key])).join('')+'</div>','save',kind,id);
+  const field=key=>formField(kind,key,fields[kind][key],item[key]);
+  const row=(...keys)=>'<div class="modal-row">'+keys.map(field).join('')+'</div>';
+  let html='<div class="form-grid">'+Object.entries(fields[kind]).filter(([key])=>!(kind==='file'&&key==='name')&&key!=='coverId').map(([key])=>field(key)).join('')+'</div>';
+  if(kind==='task'){
+    const choices=[...new Set([...supplierCategories(),...(current.taskCategories??[]),...list('task').map(task=>task.category)])].sort((a,b)=>a.localeCompare(b,'es'));
+    html='<div class="compact-modal">'+row('name')+'<div class="modal-row">'+field('phase')+
+      '<label>Categoría<select name="category">'+options([...pairs(choices),['__new','Nueva categoría']],item.category)+'</select></label></div>'+
+      '<div class="modal-row" data-category-entry hidden><label>Nombre de la categoría<input name="newCategory" maxlength="80"></label>'+btn('Confirmar','task-category')+'</div>'+row('date')+row('notes')+'</div>';
+  }
+  if(kind==='event') html='<div class="compact-modal">'+row('name','eventType')+row('date','time')+
+    '<label>Lugar<input name="place" list="event-places" autocomplete="off" value="'+esc(item.place)+'"></label><datalist id="event-places"></datalist>'+row('notes')+'</div>';
+  if(kind==='wedding'&&id){
+    const places=list('supplier').filter(s=>s.category==='Pazo');
+    html+='<fieldset><legend>Fotografía de portada</legend><label>Origen<select name="coverMode"><option value="keep">Conservar la actual</option><option value="default">Restaurar la predeterminada</option><option value="custom">Subir foto personal</option><option value="venue">Subir foto autorizada del espacio</option></select></label>'+
+      (places.length?'<label>Espacio<select name="coverVenue">'+options(pairs(places.map(s=>s.name)))+'</select></label>':'')+
+      '<label>Archivo JPEG, PNG o WebP hasta 2 MB<input type="file" name="coverFile" accept="image/jpeg,image/png,image/webp"></label><label><input type="checkbox" name="coverAuthorized"> Tengo permiso para usar la fotografía del espacio</label></fieldset>';
+  }
+  open((id?'Editar ':'Añadir ')+labels[kind].toLowerCase(),html,'save',kind,id);
 }
 function readFile(file) {
   if (!file?.size || file.size > 2*1024*1024) throw new Error('Selecciona un archivo de hasta 2 MB.');
@@ -384,11 +403,19 @@ async function submit(form) {
       '<label>Enlace<input id="invitation-link" readonly value="'+esc(link)+'"></label><div class="actions">'+btn('Copiar enlace','copy')+btn('Cerrar','close')+'</div>';
     return;
   }
+  if(mode==='supplier-commit'){
+    const item=list('supplier').find(supplier=>supplier.id===id);
+    await api(base()+'/supplier/'+id,'PUT',{...item,state:values.nextStage,bookingStage:'',paymentStage:'',contract:Number(values.contract)});
+    dialog.close();await load();return;
+  }
   if (mode==='delete') await api(base()+'/'+kind+'/'+id,'DELETE');
   else if (mode==='revoke') await api(base()+'/access/'+(kind==='invite'?'invite':id),'DELETE',kind==='invite'?{email:id}:{});
   else {
     for (const key of numeric) if (key in values) values[key] = values[key]==='' ? null : Number(values[key]);
-    if (kind==='task') values.done = values.done==='on';
+    if (kind==='task'){
+      if(values.category==='__new') throw Error('Confirma la nueva categoría antes de guardar.');
+      values.done=list('task').find(item=>item.id===id)?.done??false;
+    }
     if (kind==='wedding') values.fromRsvp = values.fromRsvp==='on';
     if (kind==='scenario') values.choices = Object.fromEntries(Object.entries(values).filter(([key,value])=>key.startsWith('choice:') && value).map(([key,value])=>[key.slice(7),value]));
     if (kind==='file') {
@@ -396,6 +423,18 @@ async function submit(form) {
       values.content = await readFile(values.content);
     }
     if (kind==='wedding') {
+      if(id){
+        values.coverId=values.coverMode==='default'?'':current.wedding.coverId;
+        if(['venue','custom'].includes(values.coverMode)){
+          if(values.coverMode==='venue'&&(!values.coverVenue||values.coverAuthorized!=='on')) throw Error('Selecciona el espacio y confirma el permiso de uso.');
+          const file=values.coverFile;
+          if(!file?.size||file.size>2*1024*1024) throw Error('Elige una fotografía de hasta 2 MB.');
+          const result=await fetch(base()+'/private-media',{method:'POST',headers:{'Content-Type':file.type},body:file});
+          const uploaded=await result.json();
+          if(!result.ok) throw Error(uploaded.error);
+          values.coverId=uploaded.id;
+        }
+      }
       const result = await api(id?base():'/api/weddings',id?'PUT':'POST',values);
       if (!id) {tab='Inicio';category='';scenario='';}
       dialog.close();
@@ -424,7 +463,7 @@ document.addEventListener('submit', async event=>{
 });
 async function action({action,id,kind}) {
   if (action==='preview') {
-    session=await api('/api/preview','POST',{});
+    session=await api('/api/preview','POST',lanKey?{key:lanKey}:{});
     return load();
   }
   if (action==='theme') {
@@ -445,6 +484,14 @@ async function action({action,id,kind}) {
     tab=id;
     if (tab==='Accesos') access=await api(base()+'/access');
     render(); document.querySelector('#main').focus(); return;
+  }
+  if(action==='task-category'){
+    const form=dialog.querySelector('form');
+    const result=await api(base()+'/task-categories','POST',{name:form.elements.newCategory.value});
+    current.taskCategories=result.categories;
+    const select=form.elements.category;
+    if(![...select.options].some(option=>option.value===result.name)) select.add(new Option(result.name,result.name),select.options.length-1);
+    select.value=result.name;form.querySelector('[data-category-entry]').hidden=true;select.focus();return;
   }
   if (action==='new') return edit(kind,'',id);
   if (action==='edit') return edit(kind,kind==='wedding'?current.wedding.id:id);
@@ -484,9 +531,49 @@ document.addEventListener('click',async event=>{
   try {await action(button.dataset);} catch(error) {flash(error.message);}
   finally {button.disabled=false;}
 });
+let postalPlaces;
+document.addEventListener('input',async event=>{
+  if(event.target.name!=='place'||event.target.list?.id!=='event-places') return;
+  const input=event.target, normalize=value=>value.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
+  const term=normalize(input.value.trim());
+  if(term.length<2){input.list.replaceChildren();return;}
+  try{
+    postalPlaces??=fetch('/places.json').then(response=>response.json()).then(rows=>rows.map(([name,province,zip])=>{
+      const label=[name,province,'España',zip].filter(Boolean).join(' · ');return {label,key:normalize(label)};
+    }));
+    const rows=await postalPlaces;
+    if(!input.isConnected||term!==normalize(input.value.trim())) return;
+    input.list.replaceChildren(...rows.filter(row=>row.key.startsWith(term)||row.key.endsWith(' '+term)).slice(0,12).map(row=>new Option(row.label,row.label)));
+  }catch{postalPlaces=undefined;}
+});
+document.addEventListener('toggle',event=>{
+  const phase=event.target.dataset?.phase;
+  if(phase) event.target.open?collapsedPhases.delete(phase):collapsedPhases.add(phase);
+},true);
 document.addEventListener('change',async event=>{
-  const {id,value}=event.target;
+  const {id,value,dataset,name}=event.target;
   try {
+    if(name==='category'&&event.target.form?.dataset.kind==='task'){
+      const entry=event.target.form.querySelector('[data-category-entry]');
+      entry.hidden=value!=='__new';
+      if(!entry.hidden) entry.querySelector('input').focus();
+    }
+    if(dataset.taskCheck){
+      const task=list('task').find(item=>item.id===dataset.taskCheck);
+      await api(base()+'/task/'+task.id,'PUT',{...task,done:event.target.checked});await load();
+    }
+    if(dataset.supplierStage){
+      const item=list('supplier').find(supplier=>supplier.id===dataset.supplierStage);
+      if(['Reservado','Contratado','Pagado'].includes(value)&&item.contract==null){
+        open(value+' · '+item.name,'<label>Importe contratado con IVA (€)<input name="contract" type="number" required min="0" step="0.01"></label><input type="hidden" name="nextStage" value="'+esc(value)+'">','supplier-commit','supplier',item.id);
+        event.target.value=supplierState(item);
+      }else{
+        await api(base()+'/supplier/'+item.id,'PUT',{...item,state:value,bookingStage:'',paymentStage:''});await load();
+      }
+    }
+    if(id==='timelineFilter'){timelineFilter=value;render();document.getElementById(id)?.focus();}
+    if(id==='timelineOrder'){timelineOrder=value;render();document.getElementById(id)?.focus();}
+    if(id==='timelineGroup'){timelineGroup=value;render();document.getElementById(id)?.focus();}
     if (id==='wedding') {tab='Inicio';category='';scenario='';reference='';simulation=null;await load(value);}
     if (id==='reference') {reference=value;render();document.querySelector('#reference')?.focus();}
     if (id==='simulation') {simulation=value===''?null:Math.max(0,Math.min(100000,Math.trunc(Number(value))));render();document.querySelector('#simulation')?.focus();}

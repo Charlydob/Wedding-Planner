@@ -1,4 +1,6 @@
 import http from 'node:http';
+import https from 'node:https';
+import {isIP} from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -20,8 +22,13 @@ const origin = new URL(process.env.APP_ORIGIN ?? 'http://localhost:'+port).origi
 const secure = origin.startsWith('https:');
 const production = process.env.NODE_ENV === 'production';
 const host = process.env.HOST ?? '127.0.0.1';
+const lanKey=process.env.WEDDING_LAN_KEY;
+const lan=!production&&process.env.WEDDING_PREVIEW==='1'&&!!process.env.DB_PATH&&
+  isIP(host)===4&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)&&origin==='https://'+host+':'+port&&
+  !!process.env.WEDDING_TLS_CERT&&!!process.env.WEDDING_TLS_KEY&&typeof lanKey==='string'&&lanKey.length>=32;
 const preview = !production && process.env.WEDDING_PREVIEW === '1' && !!process.env.DB_PATH &&
-  host === '127.0.0.1' && origin === 'http://127.0.0.1:'+port;
+  (lan||host === '127.0.0.1' && origin === 'http://127.0.0.1:'+port);
+if(lanKey&&!lan) throw Error('Vista LAN: se requiere IP privada, TLS y una base de pruebas explícita.');
 if (production && !secure) throw new Error('Configura APP_ORIGIN con HTTPS.');
 process.umask(0o077);
 const dbPath = process.env.DB_PATH ?? 'data/wedding.sqlite';
@@ -42,6 +49,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS verified_email(user TEXT PRIMARY KEY REFERENCES users(id),verified INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS email_links(email TEXT NOT NULL,purpose TEXT NOT NULL,hash TEXT UNIQUE NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(email,purpose));
   CREATE TABLE IF NOT EXISTS invitation_media(id TEXT PRIMARY KEY,wedding TEXT NOT NULL REFERENCES weddings(id),mime TEXT NOT NULL,bytes BLOB NOT NULL);
+  CREATE TABLE IF NOT EXISTS private_media(id TEXT PRIMARY KEY REFERENCES invitation_media(id) ON DELETE CASCADE);
   CREATE INDEX IF NOT EXISTS invitation_media_scope ON invitation_media(wedding);
   CREATE TABLE IF NOT EXISTS catalog_entries(id TEXT PRIMARY KEY, owner TEXT REFERENCES users(id), data TEXT NOT NULL, status TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS catalog_posts(id TEXT PRIMARY KEY, provider TEXT NOT NULL REFERENCES catalog_entries(id),
@@ -87,7 +95,7 @@ db.exec(`
         SELECT id FROM activity WHERE wedding=new.wedding ORDER BY id DESC LIMIT 1 OFFSET 100
       );
     END;
-  ${schemaVersion < 5 ? 'PRAGMA user_version=5;' : ''}
+  ${schemaVersion < 6 ? 'PRAGMA user_version=6;' : ''}
   COMMIT;
 `);
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -107,10 +115,20 @@ const moderators=new Set((process.env.CATALOG_MODERATORS??'').split(',').map(id=
 const canModerate=user=>!!user&&(preview||moderators.has(user.id));
 const publicProviders = () => all("SELECT id,data FROM catalog_entries WHERE status='published' ORDER BY rowid DESC LIMIT 300").map(row=>{const {flags,...data}=unpack(row);return data;});
 const publishedPosts = id => {
-  const official=unpack(get('SELECT id,data FROM catalog_entries WHERE id=?',id)).prices??[];
+  const provider=unpack(get('SELECT id,data FROM catalog_entries WHERE id=?',id));
+  const official=[...(provider.prices??[]),...(provider.officialLayouts??[]).map(plan=>({...plan,type:'layout',provenance:'official',confidence:'Plano oficial · uso autorizado'}))];
   const posts=all("SELECT id,data,created FROM catalog_posts WHERE provider=? AND status='published' ORDER BY created DESC LIMIT 100",id)
     .map(row=>{const {flags,...data}=unpack(row);return {...data,created:row.created,confidence:'Aportación no verificada'};});
-  return [...official,...posts];
+  const layouts=all("SELECT author,data FROM catalog_posts WHERE provider=? AND status='published' AND json_extract(data,'$.type')='layout' LIMIT 100",id);
+  const fingerprint=items=>JSON.stringify((items??[]).map(item=>[item.type,item.shape??'',item.capacity??0,...[item.x,item.y,item.width,item.height,item.angle].map(value=>Math.round(value/10))]).sort((a,b)=>String(a).localeCompare(String(b))));
+  const counts=new Map();
+  for(const row of layouts){
+    const key=fingerprint(JSON.parse(row.data).items);
+    if(!counts.has(key)) counts.set(key,new Set());
+    counts.get(key).add(row.author);
+  }
+  return [...official,...posts.map(post=>post.type==='layout'?{...post,
+    provenance:(counts.get(fingerprint(post.items))?.size??0)>=2?'approximate':'community'}:post)];
 };
 function communityStats(id){
   const rows=all("SELECT author,data FROM catalog_posts WHERE provider=? AND status='published' ORDER BY created DESC LIMIT 500",id);
@@ -171,7 +189,7 @@ function validate(kind,input) {
     if (data.external) check(['Sí','No','Desconocido'].includes(data.external),'Indica si admite catering externo.');
     if (committedStates.includes(supplierState(data))) check(data.contract != null,'Indica el importe acordado con IVA, aunque sea 0.');
   }
-  if (kind === 'task') check(phases.includes(data.phase) && categories.includes(data.category),'Selecciona fase y categoría.');
+  if (kind === 'task') check(phases.includes(data.phase) && typeof data.category==='string' && data.category.length<=80,'Selecciona fase y categoría.');
   if (kind === 'event') check(data.date,'La fecha es obligatoria.');
   if (kind === 'guest') check(rsvp.includes(data.rsvp),'Selecciona el RSVP.');
   if (kind === 'payment') check(data.amount > 0 && data.date && data.supplier,'Indica proveedor, fecha e importe positivo.');
@@ -289,6 +307,7 @@ const staticFiles = {
   '/app.js':['app.js','text/javascript; charset=utf-8'], '/model.js':['model.js','text/javascript; charset=utf-8'],
   '/account.js':['account.js','text/javascript; charset=utf-8'],
   '/catalog.js':['catalog.js','text/javascript; charset=utf-8'],
+  '/places.json':['places.json','application/json; charset=utf-8'],
   '/room-art.js':['room-art.js','text/javascript; charset=utf-8'],
   '/room-atlas.webp':['room-atlas.webp','image/webp'], '/pazo.webp':['pazo.webp','image/webp'],
   '/room.js':['room.js','text/javascript; charset=utf-8'], '/room-data.js':['room-data.js','text/javascript; charset=utf-8'],
@@ -345,7 +364,7 @@ async function handle(req,res) {
     const settings=JSON.parse(invite.data);
     if(path.endsWith('/media')){
       if(!['photoId','videoId'].includes(input.kind)||!settings[input.kind]) fail(404,'Medio no disponible.');
-      const media=get('SELECT mime,bytes FROM invitation_media WHERE id=? AND wedding=?',settings[input.kind],invite.wedding);
+      const media=get('SELECT mime,bytes FROM invitation_media WHERE id=? AND wedding=? AND id NOT IN (SELECT id FROM private_media)',settings[input.kind],invite.wedding);
       if(!media) fail(404,'Medio no disponible.');
       return sendMedia(req,res,media,fail);
     }
@@ -368,10 +387,15 @@ async function handle(req,res) {
     return send(catalogAction==='stats'?communityStats(provider):publishedPosts(provider));
   }
   if (path === '/api/session' && method === 'GET') {
-    return send({email:user?.email,setupRequired:noAccounts(),mail:mailEnabled(preview),...(preview?{preview:true}:{}),
+    return send({email:user?.email,setupRequired:noAccounts(),mail:!lan&&mailEnabled(preview),...(preview?{preview:true}:{}),
       ...(user?{...accountPreferences(user.id),canModerate:canModerate(user),emailVerified:!!get('SELECT 1 FROM verified_email WHERE user=?',user.id)}:{})});
   }
   if (preview && path === '/api/preview' && method === 'POST') {
+    if(lan&&!user){
+      throttle('lan:'+req.socket.remoteAddress,20,600000);
+      const {key}=await body(req);
+      if(typeof key!=='string'||!timingSafeEqual(Buffer.from(hash(key)),Buffer.from(hash(lanKey)))) fail(403,'Abre el enlace privado de la vista local.');
+    }
     if (user) return send({email:user.email,preview:true,setupRequired:false,canModerate:true,...accountPreferences(user.id)});
     throttle('preview',60,600000);
     return send(previewWedding(res));
@@ -385,7 +409,7 @@ async function handle(req,res) {
     return send(accountPreferences(user.id));
   }
   if(method==='POST'&&['/api/account/request','/api/account/finish'].includes(path)){
-    if(!mailEnabled(preview)||(!preview&&noAccounts())) fail(503,'El acceso por correo todavía no está habilitado.');
+    if(lan||!mailEnabled(preview)||(!preview&&noAccounts())) fail(503,'El acceso por correo todavía no está habilitado.');
     const client=production?(req.headers['x-forwarded-for']?.split(',').at(-1)?.trim()??req.socket.remoteAddress):req.socket.remoteAddress;
     throttle('account:'+client,24,600000);
     const input=await body(req);
@@ -628,15 +652,44 @@ async function handle(req,res) {
       }
     }
     return send({wedding:unpack(get('SELECT * FROM weddings WHERE id=?',w)), role:member.role,
-      guestColumns:setting(w,'guests',[]),
+      guestColumns:setting(w,'guests',[]),taskCategories:setting(w,'task-categories',[]),
       records:items,
       activity:all('SELECT kind,operation,name,response,created FROM activity WHERE wedding=? ORDER BY id DESC LIMIT 12',w)});
   }
   if (!kind && method === 'PUT') {
     const data = validate('wedding',await scopedBody());
+    if(data.coverId) check(get("SELECT 1 FROM invitation_media WHERE wedding=? AND id=? AND mime LIKE 'image/%'",w,data.coverId),'Fotografía no disponible.');
     if (get("SELECT json_extract(data,'$.demo') AS demo FROM weddings WHERE id=?",w).demo) data.demo = true;
     run('UPDATE weddings SET data=? WHERE id=?',JSON.stringify(data),w);
     return send({ok:true});
+  }
+  if(['room-menu','room-photo'].includes(kind)&&id&&method==='PUT'){
+    const {menu,photoId}=await scopedBody();
+    const photo=kind==='room-photo';
+    if(photo&&member.role!=='owner') fail(403,'Solo el propietario gestiona fotos privadas.');
+    if(photo&&photoId) check(typeof photoId==='string'&&get("SELECT 1 FROM invitation_media WHERE wedding=? AND id=? AND mime LIKE 'image/%' AND id IN (SELECT id FROM private_media)",w,photoId),'Fotografía no disponible.');
+    const [guestId,companion]=id.split(':');
+    const entry=record(w,guestId,'guest');
+    if(!entry) fail(404,'Persona no disponible.');
+    const guest=unpack(entry);delete guest.id;
+    const config=setting(w,'guests',[]);
+    if(companion){
+      const number=Number(companion);
+      check(Number.isInteger(number)&&number>=1&&number<=Math.min(30,guest.companions??guest.party?.length??0),'Acompañante no disponible.');
+      const party=guest.party??[];
+      while(party.length<number) party.push({});
+      if(photo) party[number-1]={...party[number-1],photoId:photoId||''};
+      else {
+        const data=guestPatch({menu:menu||null},{name:'Acompañante',menu:party[number-1].menu},config,check);
+        party[number-1]={...party[number-1],menu:data.menu??''};
+      }
+      guest.party=party;
+    }else{
+      if(photo) guest.photoId=photoId||'';
+      else guest.menu=guestPatch({menu:menu||null},guest,config,check).menu??'';
+    }
+    run('UPDATE records SET data=? WHERE wedding=? AND id=?',JSON.stringify(guest),w,guestId);
+    return send({...guest,id:guestId});
   }
   if(kind==='room'||kind==='rooms'){
     const blank={name:'Salón',items:[],assignments:[],reference:'',rev:0,individual:true};
@@ -702,27 +755,30 @@ async function handle(req,res) {
       }));
     }
   }
-  if(kind==='invitation-media'){
+  if(kind==='invitation-media'||kind==='private-media'){
     if(method==='GET'&&id){
       const media=get('SELECT mime,bytes FROM invitation_media WHERE id=? AND wedding=?',id,w);
       if(!media) fail(404,'Medio no disponible.');
       return sendMedia(req,res,media,fail);
     }
-    if(method==='GET') return send(all('SELECT id,mime,length(bytes) AS size FROM invitation_media WHERE wedding=? ORDER BY rowid DESC',w));
+    if(method==='GET') return send(all('SELECT id,mime,length(bytes) AS size FROM invitation_media WHERE wedding=? AND id NOT IN (SELECT id FROM private_media) ORDER BY rowid DESC',w));
     if(member.role!=='owner') fail(403,'Solo el propietario gestiona los medios de invitaciones.');
     if(method==='POST'){
       const features=accountPreferences(user.id).features;
-      const media=await readMedia(req,features.videoUploads,fail);
+      const media=await readMedia(req,kind==='invitation-media'&&features.videoUploads,fail);
       if(!userOf(req)||membership()?.role!=='owner') fail(403,'Tu acceso ha cambiado.');
       return send(tx(()=>{
         const existing=get('SELECT count(*) AS n,coalesce(sum(length(bytes)),0) AS bytes FROM invitation_media WHERE wedding=?',w);
         check(existing.n<(features.videoUploads?60:20)&&existing.bytes+media.bytes.length<=(features.videoUploads?60:12)*1024*1024,'Has alcanzado el límite de medios de tu plan.');
         const key=randomUUID();
         run('INSERT INTO invitation_media VALUES(?,?,?,?)',key,w,media.mime,media.bytes);
+        if(kind==='private-media') run('INSERT INTO private_media VALUES(?)',key);
         return {id:key,mime:media.mime,size:media.bytes.length};
       }));
     }
     if(method==='DELETE'&&id){
+      if(get("SELECT 1 FROM records WHERE wedding=? AND kind='guest' AND (json_extract(data,'$.photoId')=? OR EXISTS (SELECT 1 FROM json_each(data,'$.party') WHERE json_extract(value,'$.photoId')=?))",w,id,id)) fail(409,'Retira la fotografía de la persona antes de borrarla.');
+      if(get("SELECT 1 FROM weddings WHERE id=? AND json_extract(data,'$.coverId')=?",w,id)) fail(409,'Cambia la portada antes de borrar esta fotografía.');
       if(get("SELECT 1 FROM guest_invites WHERE wedding=? AND (json_extract(data,'$.photoId')=? OR json_extract(data,'$.videoId')=?)",w,id,id)) fail(409,'Retira el archivo de las invitaciones publicadas antes de borrarlo.');
       if(!run('DELETE FROM invitation_media WHERE wedding=? AND id=?',w,id).changes) fail(404,'Medio no disponible.');
       return send({ok:true});
@@ -737,7 +793,7 @@ async function handle(req,res) {
       if(!record(w,id,'guest')) fail(404,'Invitado inexistente.');
       const config=invitationSettings(input,setting(w,'guests',[]),accountPreferences(user.id).features.premiumInvitations,check);
       for(const [key,type] of [['photoId','image/'],['videoId','video/']]){
-        if(config[key]) check(get('SELECT mime FROM invitation_media WHERE id=? AND wedding=?',config[key],w)?.mime.startsWith(type),'Archivo de invitación no disponible en esta boda.');
+        if(config[key]) check(get('SELECT mime FROM invitation_media WHERE id=? AND wedding=? AND id NOT IN (SELECT id FROM private_media)',config[key],w)?.mime.startsWith(type),'Archivo de invitación no disponible en esta boda.');
       }
       const token=random();
       run('INSERT INTO guest_invites(wedding,guest,hash,data) VALUES(?,?,?,?) ON CONFLICT(guest) DO UPDATE SET hash=excluded.hash,data=excluded.data',w,id,hash(token),JSON.stringify(config));
@@ -777,6 +833,17 @@ async function handle(req,res) {
         if(previous) run('UPDATE records SET data=? WHERE wedding=? AND id=?',JSON.stringify(data),w,id);
         return {...data,id,kind:'guest'};
       });
+    }));
+  }
+  if(kind==='task-categories'&&method==='POST'){
+    const {name}=await scopedBody();
+    check(typeof name==='string'&&name.trim()&&name.length<=80,'Introduce una categoría de hasta 80 caracteres.');
+    return send(tx(()=>{
+      const existing=setting(w,'task-categories',[]);
+      const match=[...categories,...existing,...records(w).map(record=>unpack(record).category).filter(Boolean)].find(category=>normalize(category)===normalize(name));
+      if(match) return {name:match,categories:existing};
+      existing.push(name.trim());saveSetting(w,'task-categories',existing);
+      return {name:name.trim(),categories:existing};
     }));
   }
   if (kind === 'access') {
@@ -854,7 +921,9 @@ async function handle(req,res) {
   }
   fail(404,'Ruta inexistente.');
 }
-const server = http.createServer((req,res)=>{
+const createServer=lan?https.createServer.bind(https,{cert:readFileSync(process.env.WEDDING_TLS_CERT),key:readFileSync(process.env.WEDDING_TLS_KEY)}):http.createServer;
+const server=createServer((req,res)=>{
+  if(lan&&req.headers.host!==new URL(origin).host){reply(res,421,{error:'Usa la dirección privada de la vista local.'});return;}
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('X-Content-Type-Options','nosniff');
