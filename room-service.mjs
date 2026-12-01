@@ -1,3 +1,4 @@
+import {length,ringArea,setWallEnds,zoneKinds} from './public/plan-geometry.js';
 import {roomTypes,tableSummary,weddingRoster,individualSeats} from './public/room-data.js';
 
 export function roomGeometry(raw,check,privateLabels=true,metric=false){
@@ -12,13 +13,38 @@ export function roomGeometry(raw,check,privateLabels=true,metric=false){
     check(typeof name==='string'&&name.trim()&&name.length<=80,'Nombre de elemento inválido.');
     if(type==='table') check(Number.isInteger(item.capacity)&&item.capacity>=1&&item.capacity<=100&&['round','rectangle'].includes(item.shape),'Forma o capacidad inválida.');
     if(type==='table'&&item.style!==undefined) check(item.style==='presidential'&&item.shape==='rectangle','La mesa presidencial debe ser rectangular.');
-    return {id,type,x,y,width,height,angle,name,...(type==='table'?{capacity:item.capacity,shape:item.shape,...(item.style?{style:item.style}:{})}:{})};
+    const object={id,type,x,y,width,height,angle,name,...(type==='table'?{capacity:item.capacity,shape:item.shape,...(item.style?{style:item.style}:{})}:{})};
+    if(metric&&type==='wall'&&(item.start||item.end)){
+      const {start,end}=item;
+      check(validPoint(start)&&validPoint(end)&&length({start,end})>=.12&&length({start,end})<=60,'Extremos de pared inválidos.');
+      setWallEnds(object,{start:{x:start.x,y:start.y},end:{x:end.x,y:end.y}});
+    }
+    if(['door','window'].includes(type)&&typeof item.wallId==='string'&&/^[a-f0-9-]{36}$/.test(item.wallId)) object.wallId=item.wallId;
+    return object;
+  });
+}
+
+const validPoint=point=>point&&[point.x,point.y].every(n=>Number.isFinite(n)&&n>=0&&n<=60);
+export function roomZones(raw,check){
+  check(Array.isArray(raw)&&raw.length<=40,'El plano admite hasta 40 zonas.');
+  const ids=new Set();
+  return raw.map(zone=>{
+    check(zone&&typeof zone.id==='string'&&/^[a-f0-9-]{36}$/.test(zone.id)&&!ids.has(zone.id)&&Object.hasOwn(zoneKinds,zone.kind),'Zona inválida.');
+    ids.add(zone.id);
+    const {id,kind,name,points}=zone;
+    check(typeof name==='string'&&name.trim()&&name.length<=80&&Array.isArray(points)&&points.length>=3&&points.length<=64&&points.every(validPoint)&&ringArea(points)>=.3,'La zona necesita nombre y una superficie de al menos 0,3 m².');
+    return {id,kind,name:name.trim(),points:points.map(({x,y})=>({x,y}))};
   });
 }
 
 export function saveRoom(input,guests,check){
   const metric=input.metric===true;
   const items=roomGeometry(input.items,check,true,metric);
+  const zones=roomZones(input.zones??[],check);
+  const ids=new Set(items.map(item=>item.id));
+  check(zones.every(zone=>!ids.has(zone.id)),'El elemento y la zona no pueden compartir identificador.');
+  const walls=new Set(items.filter(item=>item.type==='wall').map(item=>item.id));
+  for(const item of items) if(item.wallId&&!walls.has(item.wallId)) delete item.wallId;
   check(typeof input.name==='string'&&input.name.trim()&&input.name.length<=100,'Indica el nombre de la sala.');
   const image=input.reference??'';
   check(typeof image==='string'&&image.length<=1450000&&(!image||/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(image)),'Usa una imagen PNG, JPEG o WebP de hasta 1 MB.');
@@ -57,5 +83,5 @@ export function saveRoom(input,guests,check){
   check(Array.isArray(perimeter)&&perimeter.length<=64&&perimeter.every(point=>point&&[point.x,point.y].every(n=>Number.isFinite(n)&&n>=0&&n<=60)),'Perímetro inválido.');
   const referenceBox=input.referenceBox;
   check(!referenceBox||(image&&[referenceBox.x,referenceBox.y,referenceBox.width,referenceBox.height].every(n=>Number.isFinite(n)&&Math.abs(n)<=180)&&referenceBox.width>0&&referenceBox.height>0),'Escala de referencia inválida.');
-  return {name:input.name.trim(),items,reference:image,assignments,individual:true,metric,perimeter,...(referenceBox?{referenceBox:{x:referenceBox.x,y:referenceBox.y,width:referenceBox.width,height:referenceBox.height}}:{}),dimensions:{width:dimensions.width,length:dimensions.length}};
+  return {name:input.name.trim(),items,zones,reference:image,assignments,individual:true,metric,perimeter:perimeter.map(({x,y})=>({x,y})),...(referenceBox?{referenceBox:{x:referenceBox.x,y:referenceBox.y,width:referenceBox.width,height:referenceBox.height}}:{}),dimensions:{width:dimensions.width,length:dimensions.length}};
 }

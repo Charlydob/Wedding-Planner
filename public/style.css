@@ -314,7 +314,6 @@ dialog { border-color:var(--fine-line); box-shadow:0 12px 60px #50302449; }
   .sidebar-progress p { grid-column:1/-1; margin:0; font-size:.79rem; color:var(--muted); }
   .sidebar-progress progress { height:10px; margin:3px 0 5px; accent-color:#83916a; }
   .has-nav main { margin-inline:auto; min-width:0; width:100%; padding:22px 17px 36px; }
-  .floor-page main>.subnav { display:none; }
 }
 @media (min-width:1130px) {
   .room-workbench { grid-template-columns:minmax(0,1fr) minmax(235px,29%); }
@@ -351,10 +350,7 @@ dialog { border-color:var(--fine-line); box-shadow:0 12px 60px #50302449; }
 .room-seats ul { padding-left:11px; margin:5px 0; }
 @media (min-width:950px) {
   .sidebar-sample { display:block; position:absolute; top:9px; right:9px; color:var(--muted); font-size:.62rem; }
-  .floor-page main { padding-top:13px; }
-  .floor-page main>.sample-mark { display:none; }
 }
-.floor-page main>.subnav { display:none; }
 .room-workbench { gap:12px; }
 @media (min-width:1130px) {
   .room-top { margin-bottom:10px; }
@@ -366,9 +362,7 @@ dialog { border-color:var(--fine-line); box-shadow:0 12px 60px #50302449; }
 @media (max-width:659px) {
   .room-tabs { display:flex; overflow:auto; }
   .room-tabs button { flex:0 0 auto; white-space:nowrap; font-size:.82rem; min-height:42px; }
-  .floor-page main>.sample-mark { font-size:.8rem; padding-block:5px; margin-bottom:9px; }
 }
-.floor-page main>.subnav {display:flex}
 .cover { position:relative }
 .cover-edit { position:absolute; right:12px; top:12px; min-width:44px; padding:6px; font-size:1.15rem }
 .dashboard-overview .section-heading { display:flex; flex-wrap:nowrap; align-items:center }
@@ -390,7 +384,6 @@ dialog { border-color:var(--fine-line); box-shadow:0 12px 60px #50302449; }
 .row-menu>div {position:absolute;right:0;top:100%;z-index:3;background:var(--paper);box-shadow:var(--shadow);border:1px solid var(--fine-line);padding:5px;border-radius:8px}
 .row-menu button {width:100%;white-space:nowrap}
 .recent-activity>summary {font:1.35rem var(--serif);padding-block:4px}
-.floor-page main>.subnav {display:flex}
 dialog[data-kind=task],dialog[data-kind=event] {max-width:530px;border:1px solid var(--line);border-top:4px solid var(--rose)}
 dialog[data-kind=task] h2,dialog[data-kind=event] h2 {text-align:center;margin-bottom:16px}
 dialog[data-kind=task] form>.actions,dialog[data-kind=event] form>.actions {justify-content:center;margin-top:14px}
@@ -448,8 +441,6 @@ input[type=range]::-moz-range-thumb {width:16px;height:16px;border-radius:50%;ba
 .paper-dialog[open] {display:flex;flex-direction:column}
 .paper-dialog>form {min-height:0;display:flex;flex-direction:column}
 .paper-dialog .dialog-head {position:relative;flex:none;display:grid;place-items:center;padding:17px 48px 12px;isolation:isolate;background:linear-gradient(120deg,var(--soft),var(--paper))}
-.dialog-head::before,.dialog-head::after {content:"";position:absolute;z-index:-1;inset:0 auto auto 0;width:92px;height:65px;background:url('/botanical.webp') top left/cover no-repeat;opacity:.78;pointer-events:none}
-.dialog-head::after {inset:0 0 auto auto;transform:scaleX(-1);opacity:.55}
 .paper-dialog .dialog-head h2 {margin:0;text-align:center;font-size:clamp(1.32rem,4.6vw,1.85rem);line-height:1.17}
 .dialog-close {position:absolute;inset:4px 3px auto auto;color:var(--ink)}
 .dialog-body {min-height:0;overflow:auto;overscroll-behavior:contain;padding:12px clamp(13px,4vw,24px);scroll-padding:12px}
@@ -549,8 +540,6 @@ input[type=range]::-moz-range-thumb {width:16px;height:16px;border-radius:50%;ba
 }
 @media(max-width:659px){
   .room-viewport {max-height:43dvh}
-  .floor-page main>.subnav {flex-wrap:nowrap;gap:3px;max-width:100%;margin-bottom:10px}
-  .floor-page main>.subnav button {font-size:.75rem;padding:4px 6px;white-space:nowrap}
   body:has(.floor-page) #notice {top:8px;bottom:auto;pointer-events:none}
   .room-properties .room-range {min-height:32px}
   .room-top p {font-size:.76rem}
@@ -591,7 +580,9 @@ input[type=range]::-moz-range-thumb {width:16px;height:16px;border-radius:50%;ba
 .room-view-tabs button {min-height:39px;padding:4px 9px;font-size:.8rem}
 .room-view-tabs button[aria-pressed=true] {background:var(--theme-accent-surface);border-color:var(--button)}
 .room-library-host .room-library {margin:0 0 8px;padding:3px 6px}
-.room-library-host .room-library summary {display:none}
+.room-library-host .room-library>summary {display:none}
+.room-extra-objects {margin-top:3px;font-size:.75rem;color:var(--muted)}
+.room-extra-objects summary {min-height:30px;cursor:pointer}
 .room-library-host .room-library .actions {gap:2px;margin:0;flex-wrap:nowrap;overflow:auto;scrollbar-width:thin}
 .room-library-host .room-library .actions button {flex:0 0 auto;min-height:36px;padding:4px 7px;font-size:.74rem}
 .room-library-host .object-library {display:flex;flex-wrap:nowrap;overflow:auto;scrollbar-width:thin;gap:4px}
@@ -613,3 +604,10 @@ input[type=range]::-moz-range-thumb {width:16px;height:16px;border-radius:50%;ba
 .room-venue-photos img {object-fit:cover;border-radius:5px;display:block}
 .room-template-choice {border-top:1px solid var(--line);padding:4px 0}
 .room-template-choice p {margin:3px 0}
+
+.organization-page main {margin-block:0;align-self:start}
+.organization-page main>.subnav {display:grid;grid-template-columns:.73fr 1.37fr 1.08fr;min-height:52px;width:min(100%,23rem);max-width:100%;gap:3px;margin-bottom:12px}
+.organization-page main>.subnav button {font-size:.82rem;font-weight:600;min-height:42px;padding:4px 8px;white-space:nowrap}
+.room-remove-on-plan {position:absolute;z-index:2;border:1px solid var(--line);border-radius:100%;background:var(--paper);min-width:36px;min-height:36px;color:var(--button);transform:translate(-50%,-50%);box-shadow:0 2px 8px #35231b26}
+.room-library .actions .danger-icon {border:1px solid var(--line);background:var(--blush)}
+@media(max-width:659px){.organization-page main>.subnav button {font-size:.75rem;padding-inline:5px}}

@@ -244,6 +244,22 @@ test('sesiones, aislamiento, invitaciones, referencias, adjuntos y backup',async
   assert.equal((await request(scoped+'/rooms','POST',{action:'rename',id:created,name:'Alternativa privada'},editor)).status,200);
   assert.equal((await request(scoped+'/room/'+created,'PUT',beforeRename,editor)).status,409);
   assert.equal((await request('/api/w/'+other+'/room/'+created,'GET',null,stranger)).status,404);
+  const geometry={version:1,geometry:{metric:true,dimensions:{width:10,length:10},
+    items:[{id:'736a7ffa-ab92-4e09-8d91-68631fcc0620',type:'wall',name:'Pared',x:200,y:75,width:300,height:12,angle:0,start:{x:1,y:1.5},end:{x:7,y:1.5}}],
+    perimeter:[{x:1,y:1},{x:7,y:1},{x:7,y:5},{x:1,y:5}],
+    zones:[{id:'f7c4487a-3223-4b63-a289-1c2f6986c635',kind:'terrace',name:'Terraza',points:[{x:1,y:1},{x:7,y:1},{x:7,y:5}]}]},
+    provenance:{source:'https://example.invalid/plano.pdf'}};
+  const layoutImport={action:'import-geometry',venue:p,name:'Borrador privado',room:'Terraza',geometry};
+  assert.equal((await request(scoped+'/rooms','POST',{...layoutImport,action:'import-dev'},editor)).status,400);
+  assert.equal((await request(scoped+'/rooms','POST',layoutImport,reader)).status,403);
+  const imported=await request(scoped+'/rooms','POST',layoutImport,editor);
+  assert.equal(imported.status,200);
+  const copied=(await request(scoped+'/room/'+imported.value.created,'GET',null,reader)).value;
+  assert.deepEqual(copied.perimeter,geometry.geometry.perimeter);
+  assert.deepEqual(copied.zones,geometry.geometry.zones);
+  assert.deepEqual(copied.assignments,[]);
+  const shared=await request('/api/catalog/vilaboa/posts','POST',{type:'layout',room:'Terraza',consent:true,authorized:true,wedding:w,layoutId:imported.value.created},owner.cookie);
+  assert.equal(shared.status,400);assert.match(shared.value.error,/geometría importada/);
   const venuePhoto={media:portrait,supplier:p,authorized:true};
   assert.equal((await request(gallery,'POST',venuePhoto,editor)).status,403);
   assert.equal((await request(gallery,'POST',{...venuePhoto,authorized:false},owner.cookie)).status,400);

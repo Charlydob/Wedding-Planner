@@ -327,6 +327,8 @@ function previewWedding(res) {
   });
   return {email,preview:true,setupRequired:false,canModerate:true,...accountPreferences(user)};
 }
+const developerGeometry=preview&&!lan&&process.env.NODE_ENV==='development'&&process.env.WEDDING_DEV_PLAN_FILE
+  ? JSON.parse(readFileSync(process.env.WEDDING_DEV_PLAN_FILE,'utf8')) : null;
 const staticFiles = {
   '/':['index.html','text/html; charset=utf-8'], '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'], '/model.js':['model.js','text/javascript; charset=utf-8'],
@@ -616,6 +618,17 @@ async function handle(req,res) {
       check(userOf(req),'Tu sesión ha caducado.');
       if(!get("SELECT 1 FROM catalog_entries WHERE id=? AND status='published'",provider)) fail(404,'Proveedor no disponible.');
       throttle('catalog:'+user.id,12,600000);
+      if(input.type==='layout'){
+        const wedding=input.wedding;
+        const access=typeof wedding==='string'&&get('SELECT role FROM members WHERE wedding=? AND user=?',wedding,user.id);
+        check(access&&access.role!=='viewer','La distribución debe pertenecer a una boda en la que puedes editar.');
+        const set=weddingRooms(wedding),id=input.layoutId;
+        const plan=typeof id==='string'&&Object.hasOwn(set.plans,id)&&set.plans[id];
+        check(plan&&!plan.provenance,'La geometría importada es privada y necesita autorización de reutilización antes de compartirla.');
+        const venue=plan.venue&&record(wedding,plan.venue,'supplier');
+        check(!plan.venue||venue&&unpack(venue).catalogId===provider,'La distribución pertenece a otro establecimiento.');
+        Object.assign(input,architectureSource(plan));
+      }
       const data=contributionData(input,check);
       const since=new Date(Date.now()-86400000).toISOString();
       const recent=all("SELECT data FROM catalog_posts WHERE author=? AND provider=? AND status NOT IN ('withdrawn','rejected') LIMIT 100",user.id,provider)
@@ -834,7 +847,8 @@ async function handle(req,res) {
     const collection=()=>weddingRooms(w);
     const people=()=>all("SELECT id,data FROM records WHERE wedding=? AND kind='guest'",w).map(unpack);
     const snapshot=(plan,guests)=>({...plan,assignments:individualSeats(plan,guests),individual:true});
-    const summary=set=>({active:set.active,activePlans:activeRooms(set).map(plan=>Object.entries(set.plans).find(([,item])=>item===plan)[0]),plans:Object.entries(set.plans).map(([id,plan])=>({id,name:plan.name,room:plan.room??plan.name,venue:plan.venue??'',updated:plan.updated,preview:(plan.items??[]).filter(item=>item.type==='table').slice(0,35).map(({x,y,shape})=>({x,y,shape})),dimensions:plan.dimensions,metric:plan.metric}))});
+    const developerExample=!!developerGeometry?.geometry&&weddingData(w).demo===true;
+    const summary=set=>({developerGeometry:developerExample,active:set.active,activePlans:activeRooms(set).map(plan=>Object.entries(set.plans).find(([,item])=>item===plan)[0]),plans:Object.entries(set.plans).map(([id,plan])=>({id,name:plan.name,room:plan.room??plan.name,venue:plan.venue??'',updated:plan.updated,preview:(plan.items??[]).filter(item=>item.type==='table').slice(0,35).map(({x,y,shape})=>({x,y,shape})),dimensions:plan.dimensions,metric:plan.metric,imported:!!plan.provenance}))});
     const checkActive=(set,guests,venue)=>{
       const seen=new Set();
       for(const plan of activeRooms(set,venue)){
@@ -863,12 +877,17 @@ async function handle(req,res) {
           delete set.plans[input.id];
         }else{
           const limit=accountPreferences(user.id).features.advancedLayouts?12:4;
-          check(['create','copy','import'].includes(input.action)&&Object.keys(set.plans).length<limit,'Has alcanzado el límite de distribuciones de tu plan.');
+          check(['create','copy','import','import-geometry','import-dev'].includes(input.action)&&Object.keys(set.plans).length<limit,'Has alcanzado el límite de distribuciones de tu plan.');
           check(typeof input.name==='string'&&input.name.trim()&&input.name.length<=100&&typeof input.room==='string'&&input.room.trim()&&input.room.length<=100&&!/[\u0000-\u001f]/u.test(input.room),'Indica sala y nombre de distribución.');
           if(input.action==='copy') check(typeof input.id==='string'&&Object.hasOwn(set.plans,input.id),'Distribución inexistente.');
           const key=randomUUID();
           let from=input.action==='copy'?set.plans[input.id]:{...blank,metric:true,dimensions:{width:10,length:10},perimeter:[]};
-          const venue=input.venue??from.venue??'';
+          let venue=input.venue??from.venue??'';
+          if(input.action==='import-dev'){
+            check(developerExample&&developerGeometry.version===1,'La reconstrucción local no está configurada.');
+            const provider=unpack(get("SELECT id,data FROM catalog_entries WHERE id='san-lorenzo-santiago'"));
+            venue=records(w).filter(row=>row.kind==='supplier').map(unpack).find(s=>s.catalogId===provider.id)?.id??add(w,'supplier',{name:provider.name,category:'Pazo',location:provider.location,source:provider.source,catalogId:provider.id,state:'Pendiente'});
+          }
           const venueRecord=typeof venue==='string'&&venue?record(w,venue,'supplier'):null;
           check(typeof venue==='string'&&(!venue||venueRecord&&unpack(venueRecord).category==='Pazo'||input.action==='copy'&&venue===from.venue),'Establecimiento inexistente en esta boda.');
           if(input.action==='import'){
@@ -876,7 +895,16 @@ async function handle(req,res) {
             check(!venueRecord||unpack(venueRecord).catalogId===input.provider,'La plantilla pertenece a otro establecimiento.');
             const template=publishedPosts(input.provider).find(post=>post.type==='layout'&&post.id===input.template);
             check(template,'Plantilla publicada no disponible.');
-            from={...from,...saveRoom({...template,name:input.name,assignments:[],individual:true},people(),check)};
+            from={...from,...saveRoom({...template,name:input.name,assignments:[],individual:true},people(),check),
+              provenance:{catalog:input.provider,template:template.id,confidence:'Copia de una plantilla',permissions:'No cuenta como aportación independiente.'}};
+          }
+          if(['import-geometry','import-dev'].includes(input.action)){
+            const file=input.action==='import-dev'?developerGeometry:input.geometry;
+            check(file&&file.version===1&&file.geometry?.metric===true,'Formato de geometría no reconocido.');
+            const source=file.provenance??{};
+            const link=typeof source.source==='string'&&/^https:\/\//.test(source.source)?source.source.slice(0,600):'';
+            from={...from,...saveRoom({name:input.name,metric:true,items:file.geometry.items,zones:file.geometry.zones,perimeter:file.geometry.perimeter,dimensions:file.geometry.dimensions,assignments:[],individual:true},people(),check),
+              provenance:{source:link,date:typeof source.date==='string'?source.date.slice(0,10):'',confidence:'Reconstrucción para revisión',permissions:'Uso privado. Publicación sin autorización desactivada.'}};
           }
           set.plans[key]={...from,venue,name:input.name.trim(),room:input.room.trim(),rev:0,updated:new Date().toISOString()};
           saveSetting(w,'room-set',set);
@@ -899,7 +927,7 @@ async function handle(req,res) {
         const old=set.plans[selected];
         if(input.rev!==old.rev) fail(409,'El plano cambió en otra sesión. Vuelve a abrirlo antes de guardar.');
         const guests=people();
-        const result={...saveRoom(input,guests,check),room:old.room??old.name,venue:old.venue??'',updated:new Date().toISOString(),rev:old.rev+1};
+        const result={...saveRoom(input,guests,check),...(old.provenance?{provenance:old.provenance}:{}),room:old.room??old.name,venue:old.venue??'',updated:new Date().toISOString(),rev:old.rev+1};
         set.plans[selected]=result;
         if(Object.values(set.activeRooms).includes(selected)) checkActive(set,guests,result.venue);
         saveSetting(w,'room-set',set);

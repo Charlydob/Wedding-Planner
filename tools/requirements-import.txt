@@ -1,0 +1,4 @@
+PyMuPDF>=1.26,<2
+Pillow>=12,<14
+numpy>=2,<3
+svgpathtools>=1.7,<2

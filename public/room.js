@@ -1,7 +1,7 @@
 import {roomTypes,roomObjects,normalizeAngle,toLocal,clamp,tableSummary,weddingRoster} from './room-data.js';
 import {roomPainter,sceneOrder,storyRoom} from './room-art.js';
 import {confirmAction,fileControl,presentDialog,uploadPrivatePhoto} from './interface.js';
-import {snapPoint,ringArea,projectPoint} from './plan-geometry.js';
+import {editWallGeometry,length,pointInRing,projectPoint,rectPolygon,ringArea,setWallEnds,snapPoint,wallEnds,zoneKinds} from './plan-geometry.js';
 import {touchDown,touchUp,isTap,resizeTable,bbox} from './plan-gestures.js';
 import {guestColumns,exportCsv} from './guest-data.js';
 export {weddingAttendance} from './room-data.js';
@@ -19,14 +19,17 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
   const layout=upgrade(await getLayout());
   async function selectLayout(id){
     layoutId=id;localStorage.setItem(lastPlanKey,id);
-    Object.assign(layout,{referenceBox:null},upgrade(await getLayout()));saved=saveMark();
+    Object.assign(layout,{referenceBox:null,provenance:null},upgrade(await getLayout()));saved=saveMark();
     venue=layout.venue??'';resetCamera();updateStatus();
+    setTool('');selection.clear();multiple=false;root.querySelector('[data-multi]')?.setAttribute('aria-pressed','false');
     history.length=0;future.length=0;adding=false;selected='';picked.clear();inspector=true;
     root.querySelector('[data-room-caption]').textContent=layout.name;
     drawSelector();image();panels();viewer?.update(layout);viewer?.fit();
   }
   if(!root.isConnected) return;
-  let venue=layout.venue??'', viewer, sceneMode='2d', fit={x:0,y:0,w:1000,h:650}, camera={...fit}, saveTimer, saving, persistenceError='', outline=[], calibration=[], tool='', lock=false, activeExport=false;
+  let venue=layout.venue??'', viewer, sceneMode='2d', fit={x:0,y:0,w:1000,h:650}, camera={...fit}, saveTimer, saving, persistenceError='', outline=[], calibration=[], tool='', ghost=[], lock=false, activeExport=false;
+  const selection=new Set();
+  let multiple=false;
   const places=current.records.filter(record=>record.kind==='supplier'&&record.category==='Pazo');
   for(const item of collection.plans) if(item.venue&&!places.some(place=>place.id===item.venue)) places.push({id:item.venue,name:'Establecimiento archivado'});
   const templateCache=new Map();
@@ -44,12 +47,12 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       const x=plan.dimensions.width/20,y=plan.dimensions.length/13;
       plan.items=plan.items.map(item=>({...item,x:item.x*x,y:item.y*y,width:Math.max(6,item.width*x),height:Math.max(6,item.height*y)}));
     }
-    plan.metric=true;plan.perimeter??=[];
+    plan.metric=true;plan.perimeter??=[];plan.zones??=[];
     return plan;
   }
-  let seatEditor='',selected='',drag=null,background=null,zoom=1,search='',mode='organize',adding=false,view='photos',wallMode=false,inspector=true,rangeStart=null;
+  let seatEditor='',selected='',drag=null,background=null,zoom=1,search='',mode='organize',adding=false,view='photos',inspector=true,rangeStart=null;
   const history=[], future=[];
-  const drawing=()=>({items:layout.items,assignments:layout.assignments,dimensions:layout.dimensions,perimeter:layout.perimeter,referenceBox:layout.referenceBox});
+  const drawing=()=>({items:layout.items,assignments:layout.assignments,dimensions:layout.dimensions,perimeter:layout.perimeter,zones:layout.zones,referenceBox:layout.referenceBox});
   const snapshot=()=>({...structuredClone(drawing()),reference:layout.reference});
   const saveMark=()=>({key:JSON.stringify({...drawing(),name:layout.name}),reference:layout.reference});
   const isSaved=()=>layout.reference===saved.reference&&saveMark().key===saved.key;
@@ -57,15 +60,17 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
   function remember(){history.push(snapshot());if(history.length>40) history.shift();future.length=0;}
   function restore(from,to){
     if(!from.length) return;
-    to.push(snapshot());Object.assign(layout,from.pop());selected='';panels();draw();
+    to.push(snapshot());Object.assign(layout,from.pop());selected='';selection.clear();image();panels();
   }
   const picked=new Set();
   const options=(items,value,label)=>'<option value="">'+esc(label)+'</option>'+items.map(([id,name])=>
     '<option value="'+esc(id)+'"'+(id===value?' selected':'')+'>'+esc(name)+'</option>').join('');
   const create=(type,x=layout.dimensions.width*25,y=layout.dimensions.length*25)=>({id:crypto.randomUUID(),type,name:roomTypes[type]+' '+(Math.max(0,...layout.items.filter(item=>item.type===type).map(item=>Number(item.name.match(/^Mesa (\\d+)$/)?.[1])||0))+1),
     x,y,width:roomObjects[type].size[0],height:roomObjects[type].size[1],angle:0,...(type==='table'?{shape:'round',capacity:8}:{})});
+  const paletteButtons=entries=>entries.map(([type,label])=>'<button draggable="true" type="button" data-type="'+type+'"><span data-object="'+type+'" aria-hidden="true"></span>'+label+'</button>').join('');
   const tables=()=>layout.items.filter(item=>item.type==='table');
   const currentItem=()=>layout.items.find(item=>item.id===selected);
+  const currentZone=()=>layout.zones.find(zone=>zone.id===selected);
   root.innerHTML='<div class="room-top"><div><h1>Planos y mesas</h1><p class="sub">'+esc(current.wedding.place||current.wedding.name)+' · <span data-room-caption>'+esc(layout.name)+'</span></p></div><div class="actions">'+
     '<button type="button" data-picture>Exportar plano</button><small class="room-save-status" aria-live="polite"></small>'+
     (writable?'<button type="button" class="primary" data-save>Guardar plano</button>':'')+'</div></div>'+
@@ -73,11 +78,11 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     (writable?'<button type="button" data-mode="design" aria-pressed="false">Diseño</button>':'')+'<button type="button" data-focus-options>Distribuciones</button></nav>'+
     '<div class="room-resource-bar"><div class="room-view-tabs" aria-label="Vista del plano"><button type="button" data-view="2d" aria-pressed="true">Plano 2D</button><button type="button" data-view="3d" aria-pressed="false">Vista 3D</button></div><span data-current-plan></span></div><div class="room-library-host"></div><div class="room-workbench"><div class="room-main"><div class="room-stage" data-zoom="1"><div class="room-viewport">'+
     '<canvas width="1000" height="650" class="room-canvas" aria-label="Plano de distribución. También puedes elegir elementos en la lista." tabindex="0"></canvas><div class="room-3d" hidden></div></div>'+
-    '<div class="room-stage-tools"><button type="button" class="icon-control" data-zoom-in aria-label="Ampliar plano">+</button><button type="button" class="icon-control" data-zoom-out aria-label="Reducir plano">−</button><button type="button" class="icon-control" data-zoom-reset aria-label="Restablecer escala">⛶</button></div><div class="room-stage-tools room-tools-3d"><button type="button" class="icon-control" data-fit-3d aria-label="Centrar vista 3D">⛶</button></div>'+
+    '<button type="button" class="room-remove-on-plan" data-delete-item aria-label="Eliminar elemento seleccionado" hidden>×</button><div class="room-stage-tools"><button type="button" class="icon-control" data-zoom-in aria-label="Ampliar plano">+</button><button type="button" class="icon-control" data-zoom-out aria-label="Reducir plano">−</button><button type="button" class="icon-control" data-zoom-reset aria-label="Restablecer escala">⛶</button></div><div class="room-stage-tools room-tools-3d"><button type="button" class="icon-control" data-fit-3d aria-label="Centrar vista 3D">⛶</button></div>'+
     '</div></div><aside class="room-rail"><section class="panel room-object-options"><div class="room-properties"></div>'+
-    (writable?'<details class="room-library"><summary>Mobiliario y paredes</summary><div class="actions"><button type="button" data-wall aria-pressed="false">Dibujar pared</button><button type="button" data-outline>Perímetro irregular</button><button type="button" data-finish-outline hidden>Cerrar perímetro</button><button type="button" data-circle>Salón circular</button><button type="button" data-rectangle>Salón rectangular</button><button type="button" data-undo>Deshacer</button><button type="button" data-redo>Rehacer</button></div><div class="object-library">'+
-      [['round-table','Mesa redonda'],['rect-table','Mesa rectangular'],['presidential','Mesa presidencial'],...Object.entries(roomTypes).filter(([type])=>!['table','floor'].includes(type))].map(([type,label])=>'<button draggable="true" type="button" data-type="'+type+'"><span data-object="'+type+'" aria-hidden="true"></span>'+label+'</button>').join('')+
-      '</div></details>':'')+'</section>'+
+    (writable?'<details class="room-library"><summary>Mobiliario y paredes</summary><div class="actions">'+[['line','Línea'],['rect','Rectángulo'],['circle','Círculo'],['polygon','Polígono libre']].map(([key,name])=>'<button type="button" data-draw-tool="'+key+'" aria-pressed="false">'+name+'</button>').join('')+'<button type="button" data-finish-zone hidden>Crear zona</button><button type="button" data-multi aria-pressed="false">Seleccionar varios</button><button type="button" class="danger-icon" data-delete-group hidden>Eliminar selección</button><button type="button" data-undo>Deshacer</button><button type="button" data-redo>Rehacer</button></div><div class="object-library">'+
+      paletteButtons([['round-table','Mesa redonda'],['rect-table','Mesa rectangular'],['presidential','Mesa presidencial'],...Object.entries(roomTypes).filter(([type])=>['door','column','dance'].includes(type))])+
+      '</div><details class="room-extra-objects"><summary>Más objetos</summary><div class="object-library">'+paletteButtons(Object.entries(roomTypes).filter(([type])=>['chair','window','stage','plant','light','decor','floral'].includes(type)))+'</div></details></details>':'')+'</section>'+
     '<section class="panel assignment-panel" tabindex="-1"><label class="room-search">Buscar invitado<input type="search" id="room-search" placeholder="Nombre o grupo"></label><div class="room-seats"></div></section>'+
     '<details class="room-venue-photos" hidden><summary>Fotos del espacio</summary><div class="cover-gallery"></div></details></aside></div><details class="room-organize-extras"><summary>Mesas y resumen de menús</summary><div data-table-list></div><div data-menu-summary></div><label>Mostrar en el plano<select id="room-display"><option value="photos">Fotos y nombres</option><option value="names">Solo nombres</option><option value="count">Solo ocupación</option></select></label><button type="button" data-catering>Exportar lista para catering</button></details>'+
     '<dialog class="room-options"></dialog>';
@@ -86,12 +91,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
   if(roomLibrary){root.querySelector('.room-library-host').append(roomLibrary);roomLibrary.open=true;}
   const canvas=root.querySelector('canvas'),art=roomPainter(canvas,draw);
   const place=root.querySelector('.room-properties'),seating=root.querySelector('.room-seats');
-  if(writable&&current.wedding.demo&&!layout.items.length&&!layout.rev) {
-    layout.items=storyRoom(create);
-    const exampleTable=layout.items.find(item=>item.name==='Mesa 3').id;
-    if(matchMedia('(min-width:660px)').matches) selected=exampleTable;
-    layout.assignments=roster.filter(person=>person.rsvp==='Confirmado').slice(0,4).map((person,index)=>({guest:person.id,table:exampleTable,seat:index+1}));
-  }
+
   function thumbnail(plan){
     const {width,length}=plan.dimensions??{width:20,length:13},w=plan.metric?width*50:1000,h=plan.metric?length*50:650;
     return '<svg viewBox="0 0 '+w+' '+h+'" aria-hidden="true"><rect width="'+w+'" height="'+h+'" rx="12" fill="#e4c5a3"/>'+plan.preview.map(item=>item.shape==='round'?'<circle cx="'+item.x+'" cy="'+item.y+'" r="24" fill="#fff6e7" stroke="#82513b" stroke-width="4"/>':'<rect x="'+(item.x-30)+'" y="'+(item.y-17)+'" width="60" height="34" fill="#fff6e7" stroke="#82513b" stroke-width="4"/>').join('')+'</svg>';
@@ -132,7 +132,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     if(sceneFrame) return;
     sceneFrame=requestAnimationFrame(()=>{
       sceneFrame=0;
-      const key=JSON.stringify([layout.items,layout.dimensions,layout.perimeter]);
+      const key=JSON.stringify([layout.items,layout.dimensions,layout.perimeter,layout.zones]);
       if(viewer&&key!==lastScene){lastScene=key;viewer.update(layout);}
     });
   }
@@ -141,7 +141,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     const host=root.querySelector('.room-3d');
     if(next==='3d'){
       host.hidden=false;
-      try{const {mountRoom3D}=await import('./room-3d.js');if(!root.isConnected) return;viewer=mountRoom3D(host,layout,id=>{selected=id;panels();draw();});}
+      try{const {mountRoom3D}=await import('./room-3d.js');if(!root.isConnected) return;viewer=mountRoom3D(host,layout,id=>{selected=id;panels();draw();},()=>positionRemove(currentItem(),currentZone()));}
       catch(error){console.warn('Vista 3D no disponible',error);host.hidden=true;flash('No se pudo iniciar la vista 3D. Puedes seguir trabajando en el plano 2D.');return;}
     }else{viewer?.close();viewer=null;host.hidden=true;}
     sceneMode=next;canvas.hidden=next==='3d';root.dataset.roomView=next;
@@ -153,12 +153,67 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     detach.disconnect();viewer?.close();viewer=null;
   });
   detach.observe(document.querySelector('#root'),{childList:true,subtree:true});
+  const itemWalls=()=>layout.items.filter(item=>item.type==='wall').map(wallEnds);
   function wallSegments(){
-    const fromItems=layout.items.filter(item=>item.type==='wall').map(item=>{
-      const angle=item.angle*Math.PI/180,dx=Math.cos(angle)*item.width/100,dy=Math.sin(angle)*item.width/100;
-      return {id:item.id,start:{x:item.x/50-dx,y:item.y/50-dy},end:{x:item.x/50+dx,y:item.y/50+dy}};
+    return [...itemWalls(),...layout.perimeter.map((point,index)=>({id:'perimeter-'+index,start:point,end:layout.perimeter[(index+1)%layout.perimeter.length]}))];
+  }
+  function openingBindings(walls){
+    return layout.items.filter(item=>['door','window'].includes(item.type)).flatMap(item=>{
+      const point={x:item.x/50,y:item.y/50};
+      const candidates=walls.map(wall=>({wall,...projectPoint(point,wall)})).sort((a,b)=>a.dist-b.dist);
+      const hit=candidates.find(entry=>entry.wall.id===item.wallId&&entry.dist<.5)??candidates.find(entry=>entry.dist<.26&&entry.t>0&&entry.t<1);
+      return hit?[{id:item.id,wall:hit.wall.id,w:item.width/50,t:hit.t}]:[];
     });
-    return [...fromItems,...layout.perimeter.map((point,index)=>({id:'perimeter-'+index,start:point,end:layout.perimeter[(index+1)%layout.perimeter.length]}))];
+  }
+  function moveWalls(change,gesture=drag){
+    const {walls,openings,item}=gesture;
+    const next=editWallGeometry({walls,openings},item.id,change);
+    if(next.error||next.walls.some(wall=>[wall.start,wall.end].some(p=>p.x<0||p.y<0||p.x>60||p.y>60)||length(wall)<.12||length(wall)>60)) return;
+    for(const wall of next.walls) setWallEnds(layout.items.find(entry=>entry.id===wall.id),wall);
+    for(const opening of next.openings){
+      const placed=layout.items.find(entry=>entry.id===opening.id),wall=next.walls.find(entry=>entry.id===opening.wall);
+      const dx=wall.end.x-wall.start.x,dy=wall.end.y-wall.start.y;
+      placed.x=(wall.start.x+dx*opening.t)*50;placed.y=(wall.start.y+dy*opening.t)*50;
+      placed.angle=normalizeAngle(Math.atan2(dy,dx)*180/Math.PI);placed.wallId=wall.id;
+    }
+  }
+  function physical(point){
+    return {x:clamp(point.x/50,0,60),y:clamp(point.y/50,0,60)};
+  }
+  function addWall(start,end){
+    if(length({start,end})<.12||length({start,end})>60) return null;
+    const wall=create('wall',start.x*50,start.y*50);
+    wall.height=12;setWallEnds(wall,{start,end});layout.items.push(wall);return wall;
+  }
+  function addZone(points){
+    if(points.length<3||ringArea(points)<.3) return false;
+    remember();
+    const zone={id:crypto.randomUUID(),name:'Zona '+(layout.zones.length+1),kind:'interior',points};
+    layout.zones.push(zone);selected=zone.id;inspector=true;
+    setTool('');panels();draw();return true;
+  }
+  function setTool(next){
+    tool=next;outline=[];ghost=[];
+    const finish=root.querySelector('[data-finish-zone]');if(finish) finish.hidden=next!=='polygon';
+    root.querySelectorAll('[data-draw-tool]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.drawTool===next)));
+  }
+  function shapePoints(kind,start,end){
+    if(kind==='rect') return rectPolygon(start,end);
+    const r=Math.min(length({start,end}),start.x,start.y,60-start.x,60-start.y);
+    return Array.from({length:32},(_,i)=>({x:start.x+r*Math.cos(i*Math.PI/16),y:start.y+r*Math.sin(i*Math.PI/16)}));
+  }
+  async function removeSelection(){
+    const ids=multiple?[...selection]:[selected];
+    if(!ids.some(Boolean)) return;
+    const occupants=layout.assignments.filter(row=>ids.includes(row.table)).length;
+    const openings=openingBindings(itemWalls()).filter(opening=>ids.includes(opening.wall)&&!ids.includes(opening.id));
+    const message=[occupants?occupants+' '+(occupants===1?'persona quedará sin mesa':'personas quedarán sin mesa')+' y seguirán en Invitados.':'',openings.length?'Se desvincularán '+openings.length+' accesos. Seguirán en el plano.':''].filter(Boolean).join(' ');
+    if(message&&!await confirmAction(message,{title:'Eliminar del plano',label:'Eliminar'})) return;
+    remember();layout.items=layout.items.filter(item=>!ids.includes(item.id));
+    for(const item of layout.items) if(ids.includes(item.wallId)) delete item.wallId;
+    layout.zones=layout.zones.filter(zone=>!ids.includes(zone.id));
+    layout.assignments=layout.assignments.filter(row=>!ids.includes(row.table));
+    selected='';selection.clear();panels();draw();
   }
   function attachOpening(item){
     const point={x:item.x/50,y:item.y/50};
@@ -166,20 +221,24 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     if(!nearest||nearest.dist>.85) return;
     const {wall,t}=nearest,dx=wall.end.x-wall.start.x,dy=wall.end.y-wall.start.y;
     item.x=(wall.start.x+dx*t)*50;item.y=(wall.start.y+dy*t)*50;item.angle=normalizeAngle(Math.atan2(dy,dx)*180/Math.PI);
+    if(!wall.id.startsWith('perimeter-')) item.wallId=wall.id;
   }
   let roomResize;
   function resizeRoom(input){
-    if(!roomResize){remember();roomResize={dimensions:{...layout.dimensions},perimeter:structuredClone(layout.perimeter),walls:structuredClone(layout.items.filter(item=>['wall','door','window','column'].includes(item.type)))};}
+    if(!roomResize){remember();roomResize={dimensions:{...layout.dimensions},perimeter:structuredClone(layout.perimeter),zones:structuredClone(layout.zones),walls:structuredClone(layout.items.filter(item=>['wall','door','window','column'].includes(item.type)))};}
     const value=Number(input.value),{width,length}=roomResize.dimensions;
     const next=input.dataset.dimension?{...roomResize.dimensions,[input.dataset.dimension]:value}:{width:value,length:clamp(length*value/width,3,60)};
     const bounds=roomResize.perimeter.length?bbox(roomResize.perimeter):null;
     layout.perimeter=bounds?roomResize.perimeter.map(point=>({x:point.x*next.width/width,y:point.y*next.length/length})):[];layout.dimensions=next;
+    layout.zones=roomResize.zones.map(zone=>({...zone,points:zone.points.map(p=>({x:p.x*next.width/width,y:p.y*next.length/length}))}));
     for(const source of roomResize.walls){
       const item=layout.items.find(item=>item.id===source.id),scaleX=next.width/width,scaleY=next.length/length;
       item.x=source.x*scaleX;item.y=source.y*scaleY;
       if(item.type==='wall'){
-        const angle=source.angle*Math.PI/180,x=Math.cos(angle)*scaleX,y=Math.sin(angle)*scaleY;
-        item.width=clamp(source.width*Math.hypot(x,y),6,3000);item.angle=normalizeAngle(Math.atan2(y,x)*180/Math.PI);
+        const points=wallEnds(source);
+        const scale=point=>({x:clamp(point.x*scaleX,0,60),y:clamp(point.y*scaleY,0,60)});
+        const start=scale(points.start),end=scale(points.end);
+        if(length({start,end})>=.12&&length({start,end})<=60) setWallEnds(item,{start,end});
       }
     }
     input.closest('label')?.querySelector('output')?.replaceChildren(value.toFixed(1)+' m');
@@ -232,6 +291,15 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     }
     throw Error('La página es demasiado grande. Prueba a recortarla antes de importar.');
   }
+  async function importGeometry(input){
+    if(!await savePlan()) return;
+    collection=await api(base+'/rooms','POST',input);
+    if(input.action==='import-dev'){
+      const created=collection.plans.find(plan=>plan.id===collection.created);
+      if(!places.some(place=>place.id===created.venue)) places.push({id:created.venue,name:'Pazo de San Lorenzo',catalogId:'san-lorenzo-santiago'});
+    }
+    await selectLayout(collection.created);roomDialog.close();
+  }
   function drawSelector(){
     if(!roomDialog.open) return;
     const plan=collection.plans.find(item=>item.id===layoutId);
@@ -241,6 +309,8 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     const templates=templateCache.get(provider?.catalogId);
     presentDialog(roomDialog,{id:'room-options-title',text:'Salones y distribuciones'},
       '<div class="compact-modal"><label>Establecimiento<select id="room-venue">'+options(places.map(place=>[place.id,place.name]),venue,'Salón personalizado')+'</select></label>'+
+      (collection.developerGeometry&&writable?'<p><button type="button" data-import-dev>Abrir reconstrucción privada de San Lorenzo</button></p>':'')+
+      (writable?fileControl('id="room-geometry" accept=".json,application/json"','Importar geometría revisada'):'')+
       (available.length?'<div class="saved-plans">'+available.map(item=>'<button type="button" data-open-plan="'+esc(item.id)+'" aria-pressed="'+(item.id===layoutId)+'">'+thumbnail(item)+'<strong>'+esc(item.name)+'</strong><small>'+esc(item.room)+(item.updated?' · '+new Date(item.updated).toLocaleDateString('es-ES'):'')+'</small></button>').join('')+'</div>':'<p>Este establecimiento todavía no tiene planos. Crea aquí su primera distribución.</p>')+
       (provider?.catalogId?'<details><summary>Plantillas del establecimiento</summary>'+(templates?.length?templates.map(item=>'<div class="room-template-choice"><p><strong>'+esc(item.room??'Salón')+'</strong> · '+esc(item.confidence)+(item.count==null?'':' · '+item.count+' aportaciones')+'</p>'+(writable?'<button type="button" data-import-template="'+esc(item.id)+'">Crear copia editable</button>':'')+'</div>').join(''):'<p>Sin plantillas publicadas con permiso de uso.</p>')+'</details>':'')+
       (writable?'<details><summary>Crear salón</summary><div class="compact-modal"><label>Nombre del salón<input id="variant-room" placeholder="Ej. Terraza" maxlength="100"></label><button type="button" data-variant="create">Crear salón</button></div></details>'+
@@ -260,24 +330,41 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
   function draw(){
     scheduleSave();
     const ctx=canvas.getContext('2d');
-    ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#eee0ce';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#f4efe9';ctx.fillRect(0,0,canvas.width,canvas.height);
     ctx.setTransform(canvas.width/camera.w,0,0,canvas.height/camera.h,-camera.x*canvas.width/camera.w,-camera.y*canvas.height/camera.h);
     art.ground(activeExport?null:background,layout);
-    if(outline.length||calibration.length){
-      const points=calibration.length?calibration:outline;
+    const worldPerScreen=camera.w/Math.max(1,canvas.clientWidth);
+    for(const zone of layout.zones) art.zone(zone,!activeExport&&(zone.id===selected||selection.has(zone.id)));
+    if(outline.length||calibration.length||ghost.length){
+      const points=calibration.length?calibration:ghost.length?ghost:outline;
       ctx.beginPath();ctx.lineWidth=3;ctx.strokeStyle='#a35842';
-      points.forEach((p,i)=>i?ctx.lineTo(p.x*50,p.y*50):ctx.moveTo(p.x*50,p.y*50));ctx.stroke();
+      points.forEach((p,i)=>i?ctx.lineTo(p.x*50,p.y*50):ctx.moveTo(p.x*50,p.y*50));if(ghost.length>2) ctx.closePath();ctx.stroke();
       for(const p of points){ctx.beginPath();ctx.arc(p.x*50,p.y*50,7,0,Math.PI*2);ctx.fillStyle='#a35842';ctx.fill();}
     }
     if(viewer&&!activeExport&&sceneMode==='3d') queueSceneUpdate();
     for(const object of sceneOrder(layout)){
       if(background?.naturalWidth&&object.type==='floor'&&object.id!==selected) continue;
       const used=object.type==='table'?tableSummary(object,layout.assignments,guests).used:0;
-      art.item(object,!activeExport&&object.id===selected,used);
+      art.item(object,!activeExport&&(object.id===selected||selection.has(object.id)),used,worldPerScreen);
     }
     const item=currentItem();
-    if(!item||activeExport) return;
-    if(mode==='design'){
+    positionRemove(item,currentZone());
+    if(activeExport||multiple) return;
+    const zone=currentZone();
+    if(mode==='design'&&zone){
+      ctx.save();ctx.fillStyle='#fffaf3';ctx.strokeStyle='#763e32';ctx.lineWidth=1.5*worldPerScreen;
+      for(const p of zone.points){ctx.beginPath();ctx.arc(p.x*50,p.y*50,4.5*worldPerScreen,0,Math.PI*2);ctx.fill();ctx.stroke();}
+      ctx.restore();return;
+    }
+    if(!item) return;
+    if(mode==='design'&&item.type==='wall'){
+      const {start,end}=wallEnds(item);
+      ctx.save();ctx.lineWidth=1.6*worldPerScreen;ctx.strokeStyle='#763e32';
+      for(const [index,p] of [start,end].entries()){
+        const radius=7*worldPerScreen;ctx.fillStyle=index?'#af654f':'#fffaf3';ctx.beginPath();ctx.arc(p.x*50,p.y*50,radius,0,Math.PI*2);ctx.fill();ctx.stroke();
+      }
+      ctx.restore();
+    }else if(mode==='design'){
       ctx.save();ctx.translate(item.x,item.y);ctx.rotate(item.angle*Math.PI/180);ctx.fillStyle='#fffaf3';ctx.strokeStyle='#9c4d36';ctx.lineWidth=3;
       const radius=canvas.clientWidth<600?13:8;
       ctx.strokeRect(-item.width/2,-item.height/2,item.width,item.height);
@@ -310,6 +397,19 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       }
     }
   }
+  function positionRemove(item,zone){
+    const button=root.querySelector('.room-remove-on-plan');
+    button.hidden=activeExport||mode!=='design'||multiple||!writable||(!item&&!zone);
+    if(button.hidden) return;
+    const box=zone?bbox(zone.points):item.type==='wall'?bbox(Object.values(wallEnds(item)).filter(value=>typeof value==='object')):null;
+    const x=box?box.x1*50:item.x+item.width/2,y=box?box.y0*50:item.y-item.height/2;
+    const output=sceneMode==='3d'?root.querySelector('.room-3d'):canvas;
+    const point=sceneMode==='3d'?viewer?.project(x/50,y/50,zone?.points?.length?0:item?.type==='wall'?2.65:.8):
+      {left:(x-camera.x)/camera.w*canvas.clientWidth,top:(y-camera.y)/camera.h*canvas.clientHeight};
+    if(!point||point.left<0||point.top<0||point.left>output.clientWidth||point.top>output.clientHeight){button.hidden=true;return;}
+    button.style.left=clamp(point.left+22,19,output.clientWidth-19)+'px';
+    button.style.top=clamp(point.top-20,19,output.clientHeight-19)+'px';
+  }
   function image(){
     background=null;
     if(layout.reference){
@@ -324,7 +424,8 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     const item=currentItem(), roomSize=layout.dimensions??{width:20,length:13}, chosen=tables().find(table=>table.id===selected);
     const library=root.querySelector('.room-library');
     if(library) library.hidden=mode!=='design'||sceneMode==='3d';
-    root.querySelector('[data-current-plan]').textContent='Plano privado · '+(places.find(place=>place.id===(layout.venue??''))?.name??'Salón personalizado')+' · '+layout.name;
+    const bulk=root.querySelector('[data-delete-group]');if(bulk){bulk.hidden=!multiple||!selection.size;bulk.textContent='Eliminar selección ('+selection.size+')';}
+    root.querySelector('[data-current-plan]').textContent='Plano privado · '+(places.find(place=>place.id===(layout.venue??''))?.name??'Salón personalizado')+' · '+layout.name+(layout.provenance?' · Altura 3D orientativa':'');
     const photos=root.querySelector('.room-venue-photos'), venueKey=layout.venue??'';
     if(photos.dataset.venue!==venueKey){
       photos.dataset.venue=venueKey;
@@ -334,6 +435,16 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     }
     const range=(key,label,min,max,value,unit='')=>'<label class="room-range"><span>'+label+'</span><input type="range" data-prop="'+key+'" min="'+min+'" max="'+max+'" value="'+value+'"><output>'+(unit===' m'?(value/50).toFixed(2):value)+unit+'</output></label>';
     if(mode==='design'){
+      const zone=currentZone();
+      if(multiple){place.innerHTML='<p>'+selection.size+' elementos seleccionados. Toca para añadir o quitar.</p>';return;}
+      if(zone){
+        place.innerHTML=inspectorTitle(zone.name,'data-close-inspector')+'<label>Nombre de zona<input data-zone-field="name" value="'+esc(zone.name)+'" maxlength="80"></label><label>Tipo<select data-zone-field="kind">'+options(Object.entries(zoneKinds),zone.kind,'Selecciona')+'</select></label>'+(zone.kind==='interior'?'<button type="button" data-zone-walls>Añadir paredes al borde</button>':'')+'<button type="button" data-select-room>Volver al plano</button>';
+        return;
+      }
+      if(item?.type==='wall'){
+        place.innerHTML=inspectorTitle(item.name,'data-close-inspector')+'<p>'+length(wallEnds(item)).toFixed(2)+' m · Arrastra un extremo para ajustar la longitud o el centro para mover la pared.</p><button type="button" data-select-room>Volver al plano</button>';
+        return;
+      }
       place.innerHTML=item?(inspector&&writable?inspectorTitle(item.name,'data-close-inspector')+
         '<div class="inspector-fields"><label>Nombre<input data-prop="name" value="'+esc(item.name)+'"></label>'+
         (item.type==='table'?'<label>Capacidad<input type="number" data-prop="capacity" min="1" max="100" value="'+item.capacity+'"></label><label>Forma<select data-prop="shape">'+options([['round','Redonda'],['rectangle','Rectangular']],item.shape,'Elegir')+'</select></label>':'')+
@@ -343,7 +454,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
         '<div class="actions"><button type="button" data-select-room aria-label="Volver a herramientas del salón">Herramientas del salón</button><button type="button" class="icon-control danger-icon" data-delete-item aria-label="Eliminar elemento">⌫</button></div>':
         '<button type="button" data-open-inspector>Propiedades · '+esc(item.name)+'</button><button type="button" data-select-room>Herramientas del salón</button>'):
         '<div class="room-table-heading"><strong>Diseño del salón</strong></div><div class="inspector-fields">'+[['width','Ancho'],['length','Largo']].map(([key,label])=>'<label>'+label+' · '+roomSize[key]+' m<input data-dimension="'+key+'" type="range" min="3" max="60" value="'+roomSize[key]+'"><output>'+roomSize[key]+' m</output></label>').join('')+
-        '</div><label>Escala del salón<input data-room-scale type="range" min="3" max="60" value="'+roomSize.width+'"></label><label>Elegir elemento del plano<select id="room-item">'+options(layout.items.filter(x=>x.type!=='floor').map(x=>[x.id,x.name]),selected,'Selecciona')+'</select></label>';
+        '</div><label>Escala del salón<input data-room-scale type="range" min="3" max="60" value="'+roomSize.width+'"></label><label>Elegir elemento del plano<select id="room-item">'+options([...layout.items.filter(x=>x.type!=='floor'),...layout.zones].map(x=>[x.id,x.name]),selected,'Selecciona')+'</select></label>';
       return;
     }
     const data=chosen&&tableSummary(chosen,layout.assignments,guests);
@@ -410,23 +521,30 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     if(pointers.size>1){drag=null;return;}
     const p=point(event);
     if(mode==='design'&&writable&&tool){
-      const physical=snapPoint({x:clamp(p.x/50,0,60),y:clamp(p.y/50,0,60)},wallSegments(),{grid:.05});
-      if(tool==='outline'){outline.push(physical);draw();return;}
-      if(tool==='calibrate'){
-        calibration.push(physical);draw();
-        if(calibration.length===2) calibrate();
-        return;
+      const snapped=snapPoint(physical(p),wallSegments(),{grid:.05});
+      if(tool==='calibrate'){calibration.push(physical(p));draw();if(calibration.length===2) calibrate();return;}
+      if(tool==='polygon'){
+        if(outline.length>=3&&Math.hypot(snapped.x-outline[0].x,snapped.y-outline[0].y)<camera.w/Math.max(1,canvas.clientWidth)*.31){addZone(outline);return;}
+        if(outline.length<64) outline.push(snapped);
+        draw();return;
       }
+      if(['line','rect','circle'].includes(tool)){drag={kind:tool,start:snapped,end:snapped};ghost=[snapped,snapped];draw();return;}
     }
-    if(mode==='design'&&writable&&wallMode){
-      const first=snapPoint({x:p.x/50,y:p.y/50},wallSegments());
-      remember();const item=create('wall',clamp(first.x*50,0,3000),clamp(first.y*50,0,3000));item.width=6;layout.items.push(item);selected=item.id;
-      drag={kind:'wall',item,start:{x:item.x,y:item.y}};draw();return;
+    const activeZone=currentZone();
+    if(mode==='design'&&writable&&activeZone&&!multiple){
+      const position=physical(p),threshold=camera.w/Math.max(1,canvas.clientWidth)*.26;
+      const index=activeZone.points.findIndex(point=>length({start:point,end:position})<threshold);
+      if(index>=0){remember();drag={kind:'zone-vertex',zone:activeZone,index};return;}
     }
     const current=currentItem();
-    if(mode==='design'&&writable&&current){
+    if(mode==='design'&&writable&&current&&!multiple){
+      if(current.type==='wall'){
+        const ends=wallEnds(current),point=physical(p),threshold=camera.w/Math.max(1,canvas.clientWidth)*.32;
+        const endpoint=['start','end'].find(key=>Math.hypot(point.x-ends[key].x,point.y-ends[key].y)<threshold);
+        if(endpoint){const walls=itemWalls();remember();drag={kind:'wall-end',endpoint,item:current,walls,openings:openingBindings(walls)};return;}
+      }
       const local=toLocal(p,current);
-      const hit=handles(current).find(handle=>Math.hypot(local.x-handle.x,local.y-handle.y)<(event.pointerType==='touch'?34:18));
+      const hit=current.type!=='wall'&&handles(current).find(handle=>Math.hypot(local.x-handle.x,local.y-handle.y)<(event.pointerType==='touch'?34:18));
       if(hit){
         remember();drag={kind:hit.kind,item:current,width:current.width,height:current.height,distance:Math.hypot(local.x,local.y),first:local,initial:{...current,x:current.x/50,y:current.y/50,w:current.width/50,d:current.height/50}};
         return;
@@ -434,12 +552,21 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     }
     const item=sceneOrder(layout).reverse().find(item=>{
       if(item.type==='floor'||mode==='organize'&&item.type!=='table') return false;
+      if(item.type==='wall') return projectPoint(physical(p),wallEnds(item)).dist<Math.max(item.height/100,camera.w/Math.max(1,canvas.clientWidth)*.12);
       const local=toLocal(p,item);return Math.abs(local.x)<=item.width/2&&Math.abs(local.y)<=item.height/2;
     });
-    if(item?.id!==selected){adding=false;seatEditor='';picked.clear();}
-    selected=item?.id??'';inspector=true;panels();draw();
-    if(mode==='design'&&writable&&item){remember();drag={kind:'move',item,dx:item.x-p.x,dy:item.y-p.y};}
-    else if(!item) drag={kind:'pan',x:event.clientX,y:event.clientY,view:{...camera}};
+    const zone=mode==='design'&&!item?layout.zones.findLast(zone=>pointInRing(physical(p),zone.points)):null;
+    const target=item??zone;
+    if(multiple&&target){if(selection.has(target.id)) selection.delete(target.id);else selection.add(target.id);panels();draw();return;}
+    if(target?.id!==selected){adding=false;seatEditor='';picked.clear();}
+    selected=target?.id??'';inspector=true;panels();draw();
+    if(mode==='design'&&writable&&item){
+      remember();
+      if(item.type==='wall'){const walls=itemWalls();drag={kind:'wall-move',item,start:physical(p),walls,openings:openingBindings(walls)};}
+      else drag={kind:'move',item,dx:item.x-p.x,dy:item.y-p.y};
+    }
+    else if(mode==='design'&&writable&&zone){remember();drag={kind:'zone-move',zone,start:physical(p),points:structuredClone(zone.points)};}
+    else if(!target) drag={kind:'pan',x:event.clientX,y:event.clientY,view:{...camera}};
   });
   canvas.addEventListener('pointermove',event=>{
     if(!pointers.has(event.pointerId)) return;
@@ -456,11 +583,27 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     }
     const p=point(event),item=drag.item;
     if(drag.kind==='move'){item.x=clamp(Math.round(p.x+drag.dx),0,3000);item.y=clamp(Math.round(p.y+drag.dy),0,3000);}
-    if(drag.kind==='wall'){
-      const end=snapPoint({x:clamp(p.x/50,0,60),y:clamp(p.y/50,0,60)},wallSegments().filter(wall=>wall.id!==item.id)),x=end.x*50,y=end.y*50;
-      item.x=(drag.start.x+x)/2;item.y=(drag.start.y+y)/2;
-      item.width=clamp(Math.hypot(x-drag.start.x,y-drag.start.y),6,3000);
-      item.angle=normalizeAngle(Math.atan2(y-drag.start.y,x-drag.start.x)*180/Math.PI);
+    if(['line','rect','circle'].includes(drag.kind)){
+      drag.end=snapPoint(physical(p),wallSegments());
+      ghost=drag.kind==='line'?[drag.start,drag.end]:shapePoints(drag.kind,drag.start,drag.end);
+    }
+    if(drag.kind==='zone-vertex'){
+      const next=[...drag.zone.points];next[drag.index]=snapPoint(physical(p),wallSegments());
+      if(ringArea(next)>=.3) drag.zone.points=next;
+    }
+    if(drag.kind==='zone-move'){
+      const now=physical(p),bounds=bbox(drag.points),x=clamp(now.x-drag.start.x,-bounds.x0,60-bounds.x1),y=clamp(now.y-drag.start.y,-bounds.y0,60-bounds.y1);
+      drag.zone.points=drag.points.map(point=>({x:point.x+x,y:point.y+y}));
+    }
+    if(drag.kind==='wall-end'){
+      const point=snapPoint(physical(p),wallSegments().filter(wall=>wall.id!==item.id),{vertices:true});
+      moveWalls({kind:drag.endpoint,point});
+    }
+    if(drag.kind==='wall-move'){
+      const target=physical(p),dx=target.x-drag.start.x,dy=target.y-drag.start.y;
+      const origin=drag.walls.find(wall=>wall.id===item.id).start;
+      const snapped=snapPoint({x:origin.x+dx,y:origin.y+dy},drag.walls.filter(wall=>wall.id!==item.id));
+      moveWalls({kind:'move',delta:{x:snapped.x-origin.x,y:snapped.y-origin.y}});
     }
     if(drag.kind==='scale') setScale(item,drag,Math.hypot(p.x-item.x,p.y-item.y)/drag.distance);
     if(drag.kind==='rotate') item.angle=normalizeAngle(Math.atan2(p.y-item.y,p.x-item.x)*180/Math.PI+90);
@@ -474,14 +617,22 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
   });
   canvas.addEventListener('lostpointercapture',event=>{
     touchUp(pointers,event);
-    if(drag?.kind==='move'&&['door','window'].includes(drag.item.type)) attachOpening(drag.item);
-    drag=null;panels();draw();
+    const gesture=drag;drag=null;
+    if(event.type!=='pointercancel'){
+      if(gesture?.kind==='line'&&length(gesture)>=.12&&length(gesture)<=60){remember();const wall=addWall(gesture.start,gesture.end);selected=wall.id;}
+      if(gesture&&['rect','circle'].includes(gesture.kind)) addZone(ghost);
+      if(gesture?.kind==='move'&&['door','window'].includes(gesture.item.type)) attachOpening(gesture.item);
+    }
+    ghost=[];panels();draw();
   });
   canvas.addEventListener('keydown',event=>{
     const item=currentItem();
     const delta={ArrowLeft:[-5,0],ArrowRight:[5,0],ArrowUp:[0,-5],ArrowDown:[0,5]}[event.key];
     if(mode!=='design'||!writable||!item||!delta) return;
     event.preventDefault();remember();
+    if(item.type==='wall'){
+      const walls=itemWalls();moveWalls({kind:'move',delta:{x:delta[0]/50,y:delta[1]/50}},{walls,item,openings:openingBindings(walls)});panels();draw();return;
+    }
     item.x=clamp(item.x+delta[0],0,3000);item.y=clamp(item.y+delta[1],0,3000);panels();draw();
   });
   function insert(preset,p){
@@ -566,6 +717,10 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
         Object.assign(current.records.find(item=>item.id===data.id),data);
         panels();draw();return;
       }
+      if(input.dataset.zoneField&&currentZone()){
+        const value=input.value.trim();if(!value) return;
+        remember();currentZone()[input.dataset.zoneField]=value;panels();draw();return;
+      }
       if(input.id==='room-item'){selected=input.value;panels();draw();}
       if(input.dataset.pick){if(input.checked)picked.add(input.dataset.pick);else picked.delete(input.dataset.pick);}
 
@@ -576,6 +731,12 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
         if(key==='shape'&&input.value==='round') delete currentItem().style;
         currentItem()[key]=['number','range'].includes(input.type)?(key==='angle'?normalizeAngle(Number(input.value)):clamp(Number(input.value),Number(input.min),Number(input.max))):input.value;
         panels();draw();
+      }
+      if(input.id==='room-geometry'&&input.files[0]){
+        if(input.files[0].size>300000) throw Error('El archivo de geometría supera 300 KB.');
+        const geometry=JSON.parse(await input.files[0].text());
+        if(!await confirmAction('Se creará una distribución privada y editable. ¿Continuar?')) return;
+        await importGeometry({action:'import-geometry',name:String(geometry.name??'Geometría importada').slice(0,100),room:'Geometría importada',geometry,venue});return;
       }
       if(input.id==='room-image'&&input.files[0]){
         remember();layout.reference=await importPlan(input.files[0],Number(root.querySelector('#room-pdf-page')?.value)||1);
@@ -590,6 +751,9 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
     if(!button||button.closest('.select-ui')) return;
     try{
       const field=id=>root.querySelector('#'+id)?.value;
+      if(button.matches('[data-import-dev]')){
+        await importGeometry({action:'import-dev',name:'Pazo de San Lorenzo · reconstrucción local',room:'Salones comunicados'});return;
+      }
       if(button.dataset.importTemplate){
         if(!await savePlan()) return;
         const provider=places.find(place=>place.id===venue),template=templateCache.get(provider.catalogId).find(item=>item.id===button.dataset.importTemplate);
@@ -622,7 +786,7 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
         return;
       }
       if(button.dataset.mode){
-        mode=button.dataset.mode;selected='';adding=false;wallMode=false;
+        mode=button.dataset.mode;selected='';adding=false;setTool('');selection.clear();multiple=false;if(root.querySelector('[data-multi]')) root.querySelector('[data-multi]').setAttribute('aria-pressed','false');
         root.querySelectorAll('.room-tabs [data-mode]').forEach(item=>item.setAttribute('aria-pressed',String(item.dataset.mode===mode)));
         if(mode==='design') root.querySelector('.room-library').open=true;
         panels();draw();return;
@@ -631,14 +795,25 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
       if(button.dataset.editSeat){seatEditor=seatEditor===button.dataset.editSeat?'':button.dataset.editSeat;panels();seating.querySelector('[data-person-seat]')?.focus();return;}
       if(button.matches('[data-add-people]')){adding=true;search='';picked.clear();root.querySelector('#room-search').value='';panels();if(!matchMedia('(pointer: coarse)').matches) root.querySelector('#room-search').focus({preventScroll:true});return;}
       if(button.matches('[data-cancel-picks]')){adding=false;picked.clear();panels();return;}
-      if(button.matches('[data-wall]')){tool='';wallMode=!wallMode;button.setAttribute('aria-pressed',String(wallMode));return;}
-      if(button.matches('[data-outline]')){wallMode=false;tool='outline';outline=[];root.querySelector('[data-finish-outline]').hidden=false;flash('Toca los vértices del salón y pulsa Cerrar perímetro.');draw();return;}
-      if(button.matches('[data-finish-outline]')){if(outline.length<3||ringArea(outline)<1) throw Error('Marca al menos tres vértices de un perímetro de más de 1 m².');remember();layout.perimeter=outline;outline=[];tool='';button.hidden=true;panels();draw();return;}
-      if(button.matches('[data-circle],[data-rectangle]')){
-        remember();const {width,length}=layout.dimensions;
-        if(button.matches('[data-circle]')){const radius=Math.min(width,length)/2;layout.perimeter=Array.from({length:24},(_,i)=>({x:width/2+radius*Math.cos(i*Math.PI/12),y:length/2+radius*Math.sin(i*Math.PI/12)}));}
-        else layout.perimeter=[{x:0,y:0},{x:width,y:0},{x:width,y:length},{x:0,y:length}];
-        outline=[];tool='';root.querySelector('[data-finish-outline]').hidden=true;draw();return;
+      if(button.dataset.drawTool){
+        multiple=false;selection.clear();root.querySelector('[data-multi]').setAttribute('aria-pressed','false');
+        setTool(tool===button.dataset.drawTool?'':button.dataset.drawTool);
+        if(tool==='polygon') flash('Toca los vértices. Termina con Crear zona o vuelve al primer punto.');
+        panels();draw();return;
+      }
+      if(button.matches('[data-finish-zone]')){
+        if(!addZone(outline)) flash('Dibuja al menos tres vértices y una superficie de 0,3 m².');
+        return;
+      }
+      if(button.matches('[data-multi]')){
+        multiple=!multiple;setTool('');selection.clear();selected='';button.setAttribute('aria-pressed',String(multiple));panels();draw();return;
+      }
+      if(button.matches('[data-zone-walls]')){
+        const zone=currentZone();if(!zone) return;
+        const existing=wallSegments();
+        const edges=zone.points.map((start,i)=>({start,end:zone.points[(i+1)%zone.points.length]})).filter(edge=>!existing.some(wall=>[edge.start,edge.end].every(point=>projectPoint(point,wall).dist<.02)));
+        if(edges.length){remember();for(const {start,end} of edges) addWall(start,end);panels();draw();}
+        return;
       }
       if(button.matches('[data-undo]')) {restore(history,future);return;}
       if(button.matches('[data-redo]')) {restore(future,history);return;}
@@ -655,11 +830,10 @@ export async function bindRoom({current,api,base,esc,flash,writable}) {
         const template=field('room-template');
         if(!template||layout.items.length&&!await confirmAction('¿Reemplazar el mobiliario y las asignaciones de esta distribución?')) return;
         remember();layout.items=template==='blank'?[]:storyRoom(create,template==='imperial');
-        layout.assignments=[];selected='';roomDialog.close();
+        if(template!=='blank') layout.dimensions={width:Math.max(20,layout.dimensions.width),length:Math.max(13,layout.dimensions.length)};resetCamera();
+        layout.assignments=[];selected='';layout.zones=[];layout.perimeter=[];roomDialog.close();
       }
-      if(button.matches('[data-delete-item]')&&selected&&await confirmAction('¿Quitar el elemento y sus asignaciones?')){
-        remember();layout.items=layout.items.filter(item=>item.id!==selected);layout.assignments=layout.assignments.filter(row=>row.table!==selected);selected='';
-      }
+      if(button.matches('[data-delete-item],[data-delete-group]')){await removeSelection();return;}
       if(button.matches('[data-calibrate-reference]')){roomDialog.close();await switchView('2d');tool='calibrate';calibration=[];flash('Toca los dos extremos de una distancia conocida en el plano.');return;}
       if(button.matches('[data-clear-image]')){remember();layout.reference='';layout.referenceBox=null;image();}
       if(button.matches('[data-assign-selected]')){

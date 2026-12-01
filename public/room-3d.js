@@ -1,8 +1,9 @@
 import * as T from '/vendor/three.module.js';
 import {OrbitControls} from '/vendor/OrbitControls.js';
+import {wallEnds,wallJunctions,zoneColors} from './plan-geometry.js';
 
 // Cámara ortográfica, render por invalidación y controles táctiles adaptados de Home3D b330a3d.
-export function mountRoom3D(host,layout,onPick){
+export function mountRoom3D(host,layout,onPick,onFrame){
   const renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
   const canvas=renderer.domElement;
@@ -24,8 +25,9 @@ export function mountRoom3D(host,layout,onPick){
   const sun=new T.DirectionalLight(0xffead0,2.2);sun.position.set(-8,18,-12);scene.add(sun);
   const palette={linen:0xffefdb,wood:0xae7748,seat:0xf1d9ae,leaf:0x687b47,pink:0xd88b83,rose:0xffd5ad,stone:0xc2a491,glass:0xa7c5c5,light:0xffc06e,soil:0x9c6c4f,floor:0xe7c9a5,dance:0xb58662};
   const mats=Object.fromEntries(Object.entries(palette).map(([key,color])=>[key,new T.MeshStandardMaterial({color,roughness:.82})]));
+  for(const [key,color] of Object.entries(zoneColors)) mats['zone-'+key]=new T.MeshStandardMaterial({color,roughness:1});
   let frame=0,disposed=false,span=4;
-  function invalidate(){if(!disposed&&!frame) frame=requestAnimationFrame(()=>{frame=0;renderer.render(scene,camera);});}
+  function invalidate(){if(!disposed&&!frame) frame=requestAnimationFrame(()=>{frame=0;renderer.render(scene,camera);onFrame?.();});}
   orbit.addEventListener('change',invalidate);
   function resize(){
     const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);
@@ -91,6 +93,11 @@ export function mountRoom3D(host,layout,onPick){
     const ground=new T.ShapeGeometry(floor);
     geometries.set('ground',ground);
     const floorMesh=new T.Mesh(ground,mats.floor);floorMesh.rotation.x=-Math.PI/2;world.add(floorMesh);
+    for(const [index,zone] of (sceneLayout.zones??[]).entries()){
+      const shape=new T.Shape(zone.points.map(point=>new T.Vector2(point.x,-point.y))),geometry=new T.ShapeGeometry(shape);
+      geometries.set('zone-'+zone.id,geometry);
+      const surface=new T.Mesh(geometry,mats['zone-'+zone.kind]);surface.rotation.x=-Math.PI/2;surface.position.y=.012+index*.0003;surface.userData.id=zone.id;world.add(surface);
+    }
     const perimeter=sceneLayout.perimeter?.length>=3?sceneLayout.perimeter:[];
     function wall(g,w,d,cuts){
       let start=-w/2;
@@ -122,8 +129,7 @@ export function mountRoom3D(host,layout,onPick){
           const linen=tube(g,w/2,w/2*.96,.70,'linen',0,.43,0);linen.scale.z=d/w;
           const top=tube(g,w/2*1.015,w/2,.045,'linen',0,.80,0);top.scale.z=d/w;
         }else{box(g,w,.69,d,'linen',0,.43);box(g,w*1.025,.045,d*1.025,'linen',0,.79);}
-        flowers(g,0,.81,0);
-        if(item.style==='presidential'){flowers(g,-w*.30,.81,0);flowers(g,w*.30,.81,0);}
+
         const seats=Math.min(item.capacity,14);
         for(let i=0;i<seats;i++){const a=i*Math.PI*2/seats;chair(g,Math.cos(a)*(w/2+.31),Math.sin(a)*(d/2+.31),Math.PI/2-a);}
       }else if(item.type==='chair') chair(g,0,0);
@@ -133,7 +139,10 @@ export function mountRoom3D(host,layout,onPick){
         for(let i=0;i<5;i++) ball(g,.23,'leaf',Math.cos(i*2.4)*.18,1+i*.10,Math.sin(i*2.4)*.17);
       }else if(item.type==='light'){
         tube(g,.043,.055,1.36,'wood',0,.68,0);ball(g,.16,'light',0,1.43,0);
-      }else if(item.type==='wall') wall(g,w,d,cutsFor(item.x/50,item.y/50,item.angle*Math.PI/180,w));
+      }else if(item.type==='wall'){
+        const points=wallEnds(item),a=Math.atan2(points.end.y-points.start.y,points.end.x-points.start.x);
+        g.rotation.y=-a;wall(g,w,d,cutsFor(item.x/50,item.y/50,a,w));
+      }
       else if(item.type==='column') box(g,w,2.65,d,'stone');
       else if(item.type==='door'||item.type==='window'){
         box(g,.05,item.type==='door'?2.1:1.45,.06,'wood',-w/2,item.type==='door'?1.05:1.6);
@@ -141,6 +150,7 @@ export function mountRoom3D(host,layout,onPick){
       }else if(item.type==='dance'||item.type==='floor'||item.type==='stage') box(g,w,item.type==='stage'?.16:.027,d,item.type==='floor'?'floor':'dance');
       else box(g,w,.55,d,'wood');
     }
+    for(const joint of wallJunctions(sceneLayout.items)) tube(world,joint.diameter/2,joint.diameter/2,2.65,'stone',joint.x,1.325,joint.y);
     batchFurniture();invalidate();
   }
   function fit(){
@@ -173,5 +183,5 @@ export function mountRoom3D(host,layout,onPick){
     if(event.key==='+'||event.key==='-'){camera.zoom=T.MathUtils.clamp(camera.zoom*(event.key==='+'?1.2:1/1.2),.35,6);camera.updateProjectionMatrix();invalidate();}
   });
   add(layout);fit();
-  return {update:add,fit,close(){disposed=true;cancelAnimationFrame(frame);watch.disconnect();orbit.dispose();clear();for(const g of geometries.values()) g.dispose();for(const m of Object.values(mats))m.dispose();renderer.dispose();canvas.remove();}};
+  return {update:add,fit,project(x,z,height){const p=new T.Vector3(x,height,z).project(camera);return {left:(p.x+1)*host.clientWidth/2,top:(1-p.y)*host.clientHeight/2};},close(){disposed=true;cancelAnimationFrame(frame);watch.disconnect();orbit.dispose();clear();for(const g of geometries.values()) g.dispose();for(const m of Object.values(mats))m.dispose();renderer.dispose();canvas.remove();}};
 }

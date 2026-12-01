@@ -11,3 +11,7 @@ Referencias del propietario: Biblia visual de app nupcial floral, Collage UI de 
 ## Iteración 13 · Plano y vista espacial
 
 La vista de construcción conserva la ilustración de papelería y utiliza una escala física uniforme. La vista 3D comparte los objetos, dimensiones y arquitectura del plano. Los salones y distribuciones permanecen visibles en el selector. Biblioteca compacta siempre a mano en Diseño, inspector adyacente y confirmaciones dentro de la aplicación. En el plano, las mesas numeradas usan dos líneas sobre un fondo opaco. Las barras secundarias y el estado completado toman su color del acento activo.
+
+## Iteración 14 · Herramientas de organización
+
+La navegación de Organización ocupa el mismo espacio en sus tres secciones. Los diálogos usan papel liso, bordes finos y títulos editoriales. El lienzo muestra superficies neutras y zonas diferenciadas por uso. Se conserva el mobiliario de planos existentes. Las herramientas de dibujo sirven para líneas y superficies editables, con tiradores propios para los extremos de muros y una acción de retirada junto al objeto.

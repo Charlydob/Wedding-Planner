@@ -1,11 +1,11 @@
 import {confirmAction,presentDialog} from './interface.js';
-import {architectureSource} from './architecture.js';
+
 const labels={experience:'Experiencia',quote:'Presupuesto comunicado',publicPrice:'Precio público orientativo',menu:'Menú',terms:'Condiciones',photo:'Fotografía propia',layout:'Plantilla de salón'};
 const money=new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR'});
 export async function bindCatalog({current,api,base,esc,flash,writable,load,prefill,canModerate}){
   const root=document.querySelector('#community-catalog');
   let reportDialog;
-  let providers=[],mine={},active='',posts=[],stats=null,queue={};
+  let providers=[],mine={},active='',posts=[],stats=null,queue={},layoutChoices=[];
   const find=()=>providers.find(item=>item.id===active);
   const names=()=>providers.map(item=>'<option value="'+esc(item.id)+'"'+(active===item.id?' selected':'')+'>'+esc(item.name)+' · '+esc(item.location)+'</option>').join('');
   const categories=()=>[...new Set(providers.map(item=>item.category))];
@@ -43,7 +43,7 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       '<div class="form-grid" data-quote-fields><label>Importe (€)<input name="total" type="number" step="0.01" min="0" value="'+esc(prefill?.fixed??'')+'"></label>'+
       '<label>Unidad<select name="unit"><option value="total">Total</option><option value="person">Por persona</option></select></label><label>Asistentes<input name="attendees" type="number" min="1"></label>'+
       '<label>Fecha del precio<input name="date" type="date"></label></div>'+
-      '<div data-layout-consent><label>Nombre público del salón<input name="room" maxlength="80"></label><label><input type="checkbox" name="authorized"> Puedo compartir la arquitectura del plano abierto. Se excluye la distribución de la boda.</label></div>'+
+      '<div data-layout-consent><label>Plano a compartir<select name="layoutId"><option value="">Elige una distribución</option>'+layoutChoices.filter(plan=>!plan.imported&&(!plan.venue||plan.venue===existing?.id)).map(plan=>'<option value="'+esc(plan.id)+'">'+esc(plan.room+' · '+plan.name)+'</option>').join('')+'</select></label><label>Nombre público del salón<input name="room" maxlength="80"></label><label><input type="checkbox" name="authorized"> Puedo compartir la arquitectura de la distribución elegida. Se excluyen los invitados y el mobiliario.</label></div>'+
       '<label><input type="checkbox" name="consent" required> Quiero publicar esta aportación y he excluido datos privados.</label>'+
       '<button class="primary" type="submit">Enviar aportación</button></form></details></section>':'')+
       '<details class="panel"><summary>Dar de alta un proveedor</summary><form id="catalog-new" class="form-grid">'+
@@ -69,6 +69,7 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
     const type=form.elements.type.value;
     form.querySelector('[data-quote-fields]').hidden=!['quote','publicPrice'].includes(type);
     form.querySelector('[data-layout-consent]').hidden=type!=='layout';
+    form.elements.layoutId.required=type==='layout';
   }
   function filter(){
     const q=root.querySelector('#catalog-search').value.toLocaleLowerCase('es');
@@ -78,6 +79,7 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
       '<button type="button" data-provider="'+esc(item.id)+'">'+esc(item.name)+'</button>').join('')+'</div>'+(items.length?'':'<p>Sin coincidencias.</p>');
   }
   async function refresh(){
+    layoutChoices=writable?(await api(base+'/rooms')).plans:[];
     [providers,mine,queue]=await Promise.all([api('/api/catalog'),api('/api/catalog/mine'),canModerate?api('/api/catalog/moderation'):{}]);
     if(!root.isConnected) return;
     if(!find()) active='';
@@ -104,9 +106,8 @@ export async function bindCatalog({current,api,base,esc,flash,writable,load,pref
         const data={...values,consent:values.consent==='on',authorized:values.authorized==='on',
           total:Number(values.total),attendees:values.attendees?Number(values.attendees):null};
         if(data.type==='layout'){
-          const last=localStorage.getItem('wp-room:'+current.wedding.id);
-          const selected=last?await api(base+'/room/'+encodeURIComponent(last)).catch(()=>api(base+'/room')):await api(base+'/room');
-          Object.assign(data,architectureSource(selected));
+          if(!data.layoutId) throw Error('Selecciona la distribución que quieres compartir.');
+          data.wedding=current.wedding.id;
         }
         const result=await api('/api/catalog/'+active+'/posts','POST',data);
         prefill=null;

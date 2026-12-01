@@ -271,7 +271,7 @@ function settings() {
     btn('Cerrar sesión','logout')+'</div></section>';
 }
 const pages = {'Inicio':dashboard,'Checklist':checklist,'Agenda':agenda,'Mesas':()=>'<div id="room-editor"></div>','Proveedores':suppliers,'Comparar':suppliers,'Explorar':()=>'<h1>Explorar proveedores</h1><div id="community-catalog"></div>','Presupuesto':budgetPage,'Invitados':guests,'Invitaciones':()=>'<h1>Invitaciones</h1><div id="invitation-editor"></div>','Ajustes':settings,'Accesos':accessPage};
-const subpages = {'Organización':[['Checklist','Tareas'],['Agenda','Agenda y cronología'],['Mesas','Plano y mesas']], 'Proveedores':[['Explorar','Explorar'],['Proveedores','Mis opciones'],['Comparar','Comparar'],['Presupuesto','Presupuesto']], 'Invitados':[['Invitados','Lista de invitados'],['Invitaciones','Invitaciones y respuestas']], 'Ajustes':[['Ajustes','Preferencias'],['Accesos','Accesos']]};
+const subpages = {'Organización':[['Checklist','Tareas'],['Agenda','Agenda y cronología'],['Mesas','Planos y mesas']], 'Proveedores':[['Explorar','Explorar'],['Proveedores','Mis opciones'],['Comparar','Comparar'],['Presupuesto','Presupuesto']], 'Invitados':[['Invitados','Lista de invitados'],['Invitaciones','Invitaciones y respuestas']], 'Ajustes':[['Ajustes','Preferencias'],['Accesos','Accesos']]};
 const navPaths={
   Inicio:'M3 11l9-8 9 8M5 10v10h14V10m-10 10v-6h6v6',
   Organización:'M4 6h16v15H4zM8 3v6m8-6v6M4 10h16m-12 5h3m2 0h3',
@@ -318,8 +318,8 @@ function render() {
   if (!session?.email) return auth();
   const invite = inviteToken ? '<section class="demo">Hay una invitación para esta cuenta. '+btn('Aceptar invitación','accept')+' '+btn('Descartar','discard')+'</section>' : '';
   const parent = sectionOf[tab] ?? tab;
-  root.innerHTML = '<div class="shell'+(current?' has-nav':'')+' '+(tab==='Mesas'?'floor-page':'')+'"><header class="topbar"><div class="topbar-inner">'+
-    '<div class="sidebar-brand"><img src="/botanical.webp" alt="" class="brand-leaf"><button class="wordmark" type="button" data-action="tab" data-id="Inicio">Nuestra boda</button>'+
+  root.innerHTML = '<div class="shell'+(current?' has-nav':'')+' '+(tab==='Mesas'?'floor-page ':'')+(sectionOf[tab]==='Organización'?'organization-page':'')+'"><header class="topbar"><div class="topbar-inner">'+
+    '<div class="sidebar-brand"><button class="wordmark" type="button" data-action="tab" data-id="Inicio">Nuestra boda</button>'+
     (current?'<p class="sidebar-couple">'+esc(current.wedding.name)+'</p><p class="sidebar-date">'+date(current.wedding.date)+'</p>'+(current.wedding.demo?'<p class="sidebar-sample">Ejemplo ficticio</p>':''):'')+
     '<img src="/pazo.webp" alt="" class="brand-house"></div>'+
     (weddings.length>1 ? select('wedding','Boda activa',weddings.map(w=>[w.id,w.name]),current?.wedding.id):'')+

@@ -33,3 +33,7 @@ Se consultó LaBiblia privada desde `36dcbee95c82944d6905c545288152bfe05b9da7` c
 ## Iteración 13
 
 Se revisó LaBiblia privada desde `220c13b` y sus avisos sin entradas. Se aplicó `UX-UI-001` v1.0.0. El commit `6abc90b` incorpora `VISUAL-EDITOR-001` v1.0.0 como consulta obligatoria y registra `FIX-EDITOR-001` v1.0.0 y el piloto `WP-DESIGN-METRIC-EDITOR` v0.1.0 como experimental. Las revisiones, licencias, recorridos y límites figuran en [Iteración 13](jornada-v2-13.md).
+
+## Iteración 14
+
+Se revisó la biblioteca privada desde `6abc90b` y sus avisos sin entradas. Se aplicaron `UX-UI-001` v1.0.0 y `VISUAL-EDITOR-001` v1.1.0. LaBiblia registra `FIX-EDITOR-002` v1.0.0 y actualiza `WP-DESIGN-METRIC-EDITOR` a v0.2.0, con estado experimental. El cambio se publicó en `4d1b470`. Las fuentes, los recorridos y los límites se detallan en [Iteración 14](jornada-v2-14.md).
